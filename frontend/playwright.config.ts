@@ -41,6 +41,8 @@ export default defineConfig({
 		url: BASE_URL,
 		reuseExistingServer: !process.env.CI,
 		timeout: 180_000,
-		stdio: 'ignore'
+		// Playwright 1.66 removed webServer.stdio; stdout/stderr replace it.
+		stdout: 'ignore',
+		stderr: 'ignore'
 	}
 });

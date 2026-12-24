@@ -2,8 +2,8 @@ import prettier from 'eslint-config-prettier';
 import js from '@eslint/js';
 import svelte from 'eslint-plugin-svelte';
 import globals from 'globals';
+import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import ts from 'typescript-eslint';
-import svelteConfig from './svelte.config.js';
 
 /** @type {import('eslint').Linter.Config[]} */
 export default [
@@ -20,7 +20,16 @@ export default [
 			parserOptions: {
 				parser: ts.parser,
 				extraFileExtensions: ['.svelte'],
-				svelteConfig
+				// Kit 3 removed svelte.config.js (config now lives in the
+				// sveltekit() options in vite.config.ts); the parser only
+				// needs preprocess/compilerOptions, mirrored here.
+				svelteConfig: {
+					preprocess: vitePreprocess(),
+					compilerOptions: {
+						runes: (/** @type {{ filename: string }} */ { filename }) =>
+							filename.split(/[/\\]/).includes('node_modules') ? undefined : true
+					}
+				}
 			}
 		}
 	},

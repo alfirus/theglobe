@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { browser } from '$app/environment';
+	import { browser } from '$app/env';
 	import NeuralGlobe, { type GlobeState } from '$lib/glob/NeuralGlobe.svelte';
 	import type { Message } from '$lib/ChatBubble.svelte';
 	import Settings, { type UplinkSelection } from '$lib/Settings.svelte';

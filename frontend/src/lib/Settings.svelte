@@ -1048,16 +1048,16 @@
 								</svg>
 							{/if}
 						</span>
-						<span class="health-word"
-							>{healthWord(providerHealth[selectedProvider]?.status || 'unknown')}</span
-						>
+						<span class="health-word">
+							{healthWord(providerHealth[selectedProvider]?.status || 'unknown')}
+						</span>
 						{#if providerHealthDetail[selectedProvider]}
 							<small class="health-error">{providerHealthDetail[selectedProvider]}</small>
 						{/if}
 						{#if providerHealth[selectedProvider]?.lastChecked}
-							<small class="health-time"
-								>{healthTime(providerHealth[selectedProvider]?.lastChecked)}</small
-							>
+							<small class="health-time">
+								{healthTime(providerHealth[selectedProvider]?.lastChecked)}
+							</small>
 						{/if}
 						<button class="btn-bracket check-health-btn" onclick={handleHealthCheck}>
 							Check Connection
@@ -1128,9 +1128,9 @@
 							placeholder="120"
 							onchange={(e) => handleTimeoutChange(e.currentTarget.value)}
 						/>
-						<small class="field-hint"
-							>Budget for this uplink: chat stream + health probe (5–600 s).</small
-						>
+						<small class="field-hint">
+							Budget for this uplink: chat stream + health probe (5–600 s).
+						</small>
 					</div>
 
 					<!-- System Prompt -->
@@ -1235,16 +1235,16 @@
 								</svg>
 							{/if}
 						</span>
-						<span class="health-word"
-							>{healthWord(providerHealth[selectedAgent]?.status || 'unknown')}</span
-						>
+						<span class="health-word">
+							{healthWord(providerHealth[selectedAgent]?.status || 'unknown')}
+						</span>
 						{#if providerHealthDetail[selectedAgent]}
 							<small class="health-error">{providerHealthDetail[selectedAgent]}</small>
 						{/if}
 						{#if providerHealth[selectedAgent]?.lastChecked}
-							<small class="health-time"
-								>{healthTime(providerHealth[selectedAgent]?.lastChecked)}</small
-							>
+							<small class="health-time">
+								{healthTime(providerHealth[selectedAgent]?.lastChecked)}
+							</small>
 						{/if}
 						<button class="btn-bracket check-health-btn" onclick={handleAgentHealthCheck}>
 							Check Connection
@@ -1260,9 +1260,9 @@
 							placeholder="e.g., http://192.168.1.20:8000/v1"
 							onchange={() => handleAgentFieldChange('baseUrl')}
 						/>
-						<small class="field-hint"
-							>Remote Hermes / OpenClaw gateway — loopback, LAN, or Tailscale.</small
-						>
+						<small class="field-hint">
+							Remote Hermes / OpenClaw gateway — loopback, LAN, or Tailscale.
+						</small>
 					</div>
 
 					<div class="form-group">
@@ -1317,9 +1317,9 @@
 							placeholder="120"
 							onchange={(e) => handleAgentTimeoutChange(e.currentTarget.value)}
 						/>
-						<small class="field-hint"
-							>Budget for this uplink: chat stream + health probe (5–600 s).</small
-						>
+						<small class="field-hint">
+							Budget for this uplink: chat stream + health probe (5–600 s).
+						</small>
 					</div>
 				</div>
 			{/if}
@@ -1385,10 +1385,10 @@
 							placeholder="OS default voice"
 							onchange={() => handleTtsFieldChange('voice')}
 						/>
-						<small class="field-hint"
-							>macOS `say` voice, Windows voice-name match, or espeak-ng voice (e.g. en). Empty = OS
-							default.</small
-						>
+						<small class="field-hint">
+							macOS `say` voice, Windows voice-name match, or espeak-ng voice (e.g. en). Empty = OS
+							default.
+						</small>
 					</div>
 				{:else if tts.provider === 'piper'}
 					<div class="form-group">
@@ -1412,9 +1412,9 @@
 							placeholder="e.g., en-US-AriaNeural"
 							onchange={() => handleTtsFieldChange('voice')}
 						/>
-						<small class="field-hint"
-							>Needs the `edge-tts` CLI (`pip install edge-tts`). Empty = Edge default.</small
-						>
+						<small class="field-hint">
+							Needs the `edge-tts` CLI (`pip install edge-tts`). Empty = Edge default.
+						</small>
 					</div>
 				{:else if tts.provider === 'openai'}
 					<div class="form-group">
@@ -1426,9 +1426,9 @@
 							placeholder="https://api.openai.com/v1"
 							onchange={() => handleTtsFieldChange('baseUrl')}
 						/>
-						<small class="field-hint"
-							>Any OpenAI-compatible `/audio/speech` endpoint (e.g. Kokoro).</small
-						>
+						<small class="field-hint">
+							Any OpenAI-compatible `/audio/speech` endpoint (e.g. Kokoro).
+						</small>
 					</div>
 					<div class="form-group">
 						<label for="tts-openai-model">Model</label>
