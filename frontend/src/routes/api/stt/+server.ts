@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { assertApiRequest } from '$lib/config';
@@ -178,6 +179,16 @@ function pythonCandidates(): string[] {
 			/* no such directory — keep looking */
 		}
 	}
+	// Purpose-built STT venv (`uv venv` + `pip install faster-whisper`):
+	// most specific, so it outranks system interpreters that may lack a
+	// speech engine. Both layouts listed; a missing path just fails its
+	// probe spawn and the search moves on.
+	if (home) {
+		candidates.push(
+			join(home, '.local', 'share', 'theglobe-stt', 'venv', 'bin', 'python3'),
+			join(home, '.local', 'share', 'theglobe-stt', 'venv', 'Scripts', 'python.exe')
+		);
+	}
 	// macOS / Linux system and Homebrew interpreters.
 	candidates.push('/opt/homebrew/bin/python3', '/usr/local/bin/python3', '/usr/bin/python3');
 	if (home) candidates.push(join(home, '.local', 'bin', 'python3'));
@@ -189,6 +200,25 @@ function pythonCandidates(): string[] {
 	return candidates.filter((c) => (seen.has(c) ? false : (seen.add(c), true)));
 }
 
+/**
+ * `stt_worker.py` locations relative to this server bundle. Walking up from
+ * the bundle file finds both layouts: dev (`…/frontend/build/…` → repo
+ * `scripts/`) and packaged Electron (`Contents/Resources/server/…` → the
+ * `stt/` extra resource shipped next to `server/`). cwd alone cannot cover
+ * the packaged app, whose cwd is the per-app userData directory.
+ */
+function moduleRelativeWorkerCandidates(): string[] {
+	const out: string[] = [];
+	let dir = dirname(fileURLToPath(import.meta.url));
+	for (let i = 0; i < 8; i++) {
+		out.push(join(dir, 'scripts', 'stt_worker.py'), join(dir, 'stt', 'stt_worker.py'));
+		const parent = dirname(dir);
+		if (parent === dir) break;
+		dir = parent;
+	}
+	return out;
+}
+
 /** Locate the worker script; cwd covers `npm run dev`, `npm start`, `node build`. */
 function workerScript(): { path: string | null; searched: string[] } {
 	const explicit = (process.env.STT_WORKER ?? '').trim();
@@ -197,7 +227,8 @@ function workerScript(): { path: string | null; searched: string[] } {
 	}
 	const candidates = [
 		join(process.cwd(), 'scripts', 'stt_worker.py'),
-		join(process.cwd(), 'frontend', 'scripts', 'stt_worker.py')
+		join(process.cwd(), 'frontend', 'scripts', 'stt_worker.py'),
+		...moduleRelativeWorkerCandidates()
 	];
 	for (const candidate of candidates) {
 		if (existsSync(candidate)) return { path: candidate, searched: candidates };

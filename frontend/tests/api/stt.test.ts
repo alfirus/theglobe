@@ -110,6 +110,10 @@ function wavClip(): { audio: string; mimeType: string } {
 
 describe('GET /api/stt error copy', () => {
 	it('returns stable coded copy without filesystem paths when the worker is missing', async () => {
+		// Worker discovery now also walks up from the bundle (packaged-app
+		// layout), so a plain cwd sandbox no longer simulates a missing
+		// worker — an explicit STT_WORKER pointing nowhere does.
+		process.env.STT_WORKER = '/definitely/missing/stt_worker.py';
 		const response = await call(GET, getRequest('/api/stt'));
 		expect(response.status).toBe(503);
 		const data = (await response.json()) as {
