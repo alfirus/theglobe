@@ -72,6 +72,10 @@
 			{
 				"from": "build",
 				"to": "server"
+			},
+			{
+				"from": "scripts/stt_worker.py",
+				"to": "stt/stt_worker.py"
 			}
 		],
 		"afterPack": "./scripts/afterPack.cjs",

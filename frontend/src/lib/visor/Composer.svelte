@@ -21,6 +21,11 @@
 	 *   `none`       — no usable path; the mic says why when clicked.
 	 */
 	import { onMount } from 'svelte';
+	import {
+		isElectronUserAgent,
+		resolveInitialVoiceEngine,
+		shouldFailoverToLocal
+	} from '$lib/voiceEngine';
 
 	let {
 		disabled = false,
@@ -136,6 +141,21 @@
 			// A recognized failure must surface (P1-7): previously every error
 			// silently cleared the state and the transcript vanished.
 			reportError(speechErrorText(event?.error));
+			// `network` = the cloud speech backend is unreachable from this
+			// renderer (key-less embedded Chromium such as the Electron
+			// shell, or blocked egress). Don't dead-end: probe the local
+			// Whisper engine and switch to it when the server offers one,
+			// so the next mic tap records locally instead of retrying a
+			// service that will never answer from here.
+			if (shouldFailoverToLocal(event?.error)) {
+				void probeServer().then((available) => {
+					if (available) {
+						reportError(
+							'Browser speech service unreachable — switched to the local speech engine. Tap the mic again.'
+						);
+					}
+				});
+			}
 		};
 		instance['onend'] = () => {
 			setListening(false);
@@ -284,8 +304,11 @@
 		}
 	}
 
-	/** No Web Speech: ask the server whether a local engine can take over. */
-	async function probeServer() {
+	/**
+	 * Ask the server whether a local engine can take over. Returns whether
+	 * Whisper took over — the Web Speech `network` failover needs the answer.
+	 */
+	async function probeServer(): Promise<boolean> {
 		try {
 			const response = await fetch('/api/stt', { headers: { Accept: 'application/json' } });
 			const data = (await response.json().catch(() => null)) as {
@@ -297,13 +320,22 @@
 				voiceMode = 'whisper';
 				engineLabel = data.engine === 'openai-whisper' ? 'WHISPER · TORCH' : 'WHISPER · LOCAL';
 				sttReason = '';
-			} else {
-				voiceMode = 'none';
-				sttReason = data?.reason || 'No speech engine on the server.';
+				return true;
 			}
+			voiceMode = 'none';
+			sttReason = data?.reason || 'No speech engine on the server.';
+			// In the desktop shell there is no Web Speech fallback behind this
+			// (embedded Chromium has no speech-service key) — say what unblocks
+			// voice instead of leaving a bare server reason.
+			if (isElectronUserAgent(navigator.userAgent)) {
+				sttReason +=
+					' Browser speech recognition is unavailable in the desktop app — install the local speech engine (faster-whisper) and restart.';
+			}
+			return false;
 		} catch {
 			voiceMode = 'none';
 			sttReason = 'The Glob server is unreachable, so the local speech engine cannot start.';
+			return false;
 		}
 	}
 
@@ -313,14 +345,23 @@
 			webkitSpeechRecognition?: unknown;
 		};
 		const Ctor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
-		if (Ctor) {
+		const hasRecorder =
+			typeof navigator.mediaDevices?.getUserMedia === 'function' &&
+			typeof MediaRecorder !== 'undefined';
+		// Electron's embedded Chromium exposes SpeechRecognition but cannot
+		// reach Google's speech backend (no embedded API key), so there the
+		// local engine is primary — see $lib/voiceEngine. Real Chrome keeps
+		// Web Speech, with the `network` failover above as its safety net.
+		const choice = resolveInitialVoiceEngine({
+			userAgent: navigator.userAgent,
+			hasWebSpeech: Boolean(Ctor),
+			hasRecorder
+		});
+		if (choice === 'web-speech' && Ctor) {
 			voiceMode = 'web-speech';
 			engineLabel = 'WEB SPEECH';
 			buildRecognition(Ctor);
-		} else if (
-			typeof navigator.mediaDevices?.getUserMedia === 'function' &&
-			typeof MediaRecorder !== 'undefined'
-		) {
+		} else if (choice === 'probe-whisper') {
 			void probeServer();
 		} else {
 			voiceMode = 'none';
