@@ -1248,12 +1248,22 @@
 	<button
 		class={{ 'tts-toggle wake-toggle': true, muted: !wakeEnabled }}
 		onclick={toggleWake}
-		title={wakeEnabled ? 'Disable hands-free wake (“Hey Globe”)' : 'Enable hands-free wake — say “Hey Globe” (local Whisper only)'}
+		title={wakeEnabled
+			? 'Disable hands-free wake (“Hey Globe”)'
+			: 'Enable hands-free wake — say “Hey Globe” (local Whisper only)'}
 		aria-label={wakeEnabled ? 'Disable hands-free wake' : 'Enable hands-free wake'}
 		aria-pressed={wakeEnabled}
 	>
 		<span class="tts-glyph" aria-hidden="true">
-			<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+			<svg
+				viewBox="0 0 24 24"
+				width="14"
+				height="14"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="1.6"
+				stroke-linecap="round"
+			>
 				<path d="M4 10v4h3l4 3.5v-11L7 10z"></path>
 				<path d="M16 10a4 4 0 0 1 0 8M18.5 7.5a8 8 0 0 1 0 13"></path>
 			</svg>
