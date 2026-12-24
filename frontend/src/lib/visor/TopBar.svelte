@@ -143,6 +143,12 @@
 		border-bottom: 1px solid var(--hud-line);
 		background: linear-gradient(to bottom, rgba(5, 11, 26, 0.75), rgba(5, 11, 26, 0));
 		font-family: var(--font-hud);
+		/* Frameless-shell drag handle (#1): only in the alpha-ready
+		   (packaged Electron) state; inert in a browser tab. Buttons
+		   re-declare no-drag via app.css, so Settings stays clickable. */
+	}
+	:global(html.globe-alpha-ready .topbar) {
+		-webkit-app-region: drag;
 	}
 
 	.identity {

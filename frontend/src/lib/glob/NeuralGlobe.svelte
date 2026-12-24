@@ -209,6 +209,12 @@
 
 	onMount(() => {
 		init();
+		// Alpha-readiness signal (#1): the canvas now clears transparent,
+		// so the Electron shell may drop its opaque backing. The flag is
+		// additive in a browser tab (harmless) and load-bearing in the
+		// packaged shell — see electron/windowConfig.js.
+		(window as unknown as { __globeAlphaReady?: boolean }).__globeAlphaReady = true;
+		document.documentElement.classList.add('globe-alpha-ready');
 		if (!document.hidden) animate();
 	});
 
@@ -280,7 +286,16 @@
 	function init() {
 		// Scene
 		scene = new THREE.Scene();
-		scene.background = new THREE.Color(0x050b1a);
+		// Transparent clear (#1): the packaged Electron shell is a floating
+		// transparent window, so the canvas must not paint the navy base.
+		// The Electron main process only honours this once the renderer
+		// signals `window.__globeAlphaReady` (see module tail); in a normal
+		// browser tab the page background (--bg-color) shows through the
+		// same way, so nothing visually changes there. Bloom's composite
+		// pass writes bloomAlpha (max of RGB) into the output alpha, which
+		// is what lets the glow survive over transparency instead of
+		// compositing onto opaque black.
+		scene.background = null;
 
 		// Camera
 		camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
@@ -289,8 +304,9 @@
 		// Renderer
 		renderer = new THREE.WebGLRenderer({
 			antialias: true,
-			alpha: false
+			alpha: true
 		});
+		renderer.setClearColor(0x000000, 0);
 		renderer.setSize(window.innerWidth, window.innerHeight);
 		renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // cap for hiDPI + bloom
 		renderer.toneMapping = THREE.ReinhardToneMapping;

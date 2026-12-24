@@ -460,6 +460,65 @@
 		}
 	}
 
+	// Hands-free wake mode (#2): continuous local-Whisper listening, gated
+	// on "Hey Globe". Default OFF (the mic stays cold until asked). The
+	// Composer owns the loop; the page owns the preference + the
+	// barge-in reaction (#3).
+	const WAKE_KEY = 'globe-wake-enabled';
+	let wakeEnabled = $state(false);
+	// Wake loop is armed only once a local engine was probed OK — probed
+	// here so Composer receives a settled boolean, not a promise.
+	let wakeArmed = $state(false);
+
+	function loadWakeToggle(): void {
+		try {
+			wakeEnabled = localStorage.getItem(WAKE_KEY) === '1';
+		} catch {
+			wakeEnabled = false;
+		}
+	}
+
+	function toggleWake(): void {
+		wakeEnabled = !wakeEnabled;
+		pushEvent('SYS', wakeEnabled ? 'hands-free wake on · say “Hey Globe”' : 'hands-free wake off');
+		try {
+			localStorage.setItem(WAKE_KEY, wakeEnabled ? '1' : '0');
+		} catch {
+			/* private window — the toggle still works for this session */
+		}
+	}
+
+	$effect(() => {
+		if (!browser || !wakeEnabled) return;
+		void fetch('/api/stt', { headers: { Accept: 'application/json' } })
+			.then((r) => r.json().catch(() => null))
+			.then((d) => {
+				wakeArmed = Boolean(d && (d as { available?: boolean }).available);
+				if (!wakeArmed) {
+					pushEvent('ERROR', 'hands-free unavailable · no local speech engine on the server');
+				}
+			})
+			.catch(() => {
+				wakeArmed = false;
+			});
+	});
+
+	/**
+	 * Barge-in (#3): the user talked over a spoken reply. Stop TTS + the
+	 * in-flight generation, then submit what they said as the next prompt
+	 * (no wake phrase needed — they were already addressing us). Called
+	 * from Composer's gate; the echo case never reaches here.
+	 */
+	function handleBargeIn(text: string): void {
+		const prompt = text.trim();
+		if (!prompt) return;
+		pushEvent('TTS', 'barge-in · stopping reply');
+		stopGeneration();
+		stopSpeaking();
+		if (isThinking) return; // generation already stopping; text stays in composer
+		void handleSend(prompt);
+	}
+
 	/**
 	 * Streaming TTS (P1-4): sentences are split and synthesised *while* the reply
 	 * is still arriving, then played from an ordered queue — so the first chunk
@@ -478,6 +537,9 @@
 		},
 		onFirstFrame: (ms) => pushEvent('TTS', `first audio frame ${Math.round(ms)} ms`),
 		onFirstAudio: (ms) => pushEvent('TTS', `first chunk audible ${Math.round(ms)} ms`),
+		onChunk: (_index, _ms, text) => {
+			if (text) window.dispatchEvent(new CustomEvent('glob:spoken', { detail: text }));
+		},
 		onError: (message) => {
 			ttsError = true;
 			console.error('TTS stream error:', message);
@@ -1042,6 +1104,7 @@
 	// Initialize on mount
 	if (browser) {
 		loadTtsToggle();
+		loadWakeToggle();
 		loadConversations();
 		void import('#lib/glob/NeuralGlobe.svelte').then((m) => {
 			GlobeCanvas = m.default;
@@ -1119,7 +1182,11 @@
 	{#if activeConversationId}
 		<Composer
 			disabled={isThinking}
+			handsFree={wakeEnabled}
+			wakeArmed={wakeEnabled && wakeArmed}
+			speaking={isSpeaking}
 			onsend={(text) => void handleSend(text)}
+			onbargein={handleBargeIn}
 			onlisteningchange={(listening) => (isListening = listening)}
 			onvoiceerror={(message) => pushEvent('ERROR', `voice input · ${message.slice(0, 160)}`)}
 		/>
@@ -1174,6 +1241,24 @@
 			</svg>
 		</span>
 		<span class="tts-word">{ttsEnabled ? 'VOICE ON' : 'MUTED'}</span>
+	</button>
+
+	<!-- Hands-free wake toggle (#2): bottom-right bracket control beside
+	     the voice toggle. Label carries state (WAKE ON/OFF), glyph static. -->
+	<button
+		class={{ 'tts-toggle wake-toggle': true, muted: !wakeEnabled }}
+		onclick={toggleWake}
+		title={wakeEnabled ? 'Disable hands-free wake (“Hey Globe”)' : 'Enable hands-free wake — say “Hey Globe” (local Whisper only)'}
+		aria-label={wakeEnabled ? 'Disable hands-free wake' : 'Enable hands-free wake'}
+		aria-pressed={wakeEnabled}
+	>
+		<span class="tts-glyph" aria-hidden="true">
+			<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+				<path d="M4 10v4h3l4 3.5v-11L7 10z"></path>
+				<path d="M16 10a4 4 0 0 1 0 8M18.5 7.5a8 8 0 0 1 0 13"></path>
+			</svg>
+		</span>
+		<span class="tts-word">{wakeEnabled ? 'WAKE ON' : 'WAKE OFF'}</span>
 	</button>
 
 	<!-- Provider health chip in the main UI (QA-11-03): provider + latency in
@@ -1273,6 +1358,10 @@
 	.tts-toggle.muted {
 		color: var(--hud-steel);
 		opacity: 0.8;
+	}
+	/* Hands-free wake toggle sits directly above the voice toggle. */
+	.wake-toggle {
+		bottom: 56px;
 	}
 	.tts-glyph {
 		display: flex;
