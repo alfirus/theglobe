@@ -21,24 +21,35 @@
 	 *   `none`       — no usable path; the mic says why when clicked.
 	 */
 	import { onMount } from 'svelte';
-	import {
-		isElectronUserAgent,
-		resolveInitialVoiceEngine,
-		shouldFailoverToLocal
-	} from '#lib/voiceEngine';
+	import { isElectronUserAgent, resolveInitialVoiceEngine } from '#lib/voiceEngine';
+	import { classifyHeardWhileSpeaking } from '#lib/bargeIn';
+	import { stripWakePhrase, WAKE_PHRASE } from '#lib/wakeWord';
 
 	let {
 		disabled = false,
+		handsFree = false,
+		wakeArmed = false,
+		speaking = false,
 		onsend = () => {},
 		onlisteningchange = () => {},
 		onfocuschange = () => {},
-		onvoiceerror = () => {}
+		onvoiceerror = () => {},
+		onbargein = () => {}
 	}: {
+		/** A reply is streaming — typed send is paused, voice is too (unless barge-in). */
 		disabled?: boolean;
+		/** Hands-free master switch (#2): continuous listening, wake-gated. */
+		handsFree?: boolean;
+		/** The wake loop is actually armed (page resolved a usable engine). */
+		wakeArmed?: boolean;
+		/** TTS is playing right now — enables the barge-in gate (#3). */
+		speaking?: boolean;
 		onsend?: (text: string) => void;
 		onlisteningchange?: (listening: boolean) => void;
 		onfocuschange?: (focused: boolean) => void;
 		onvoiceerror?: (message: string) => void;
+		/** Barge-in heard (#3): page stops TTS/chat and submits `text` as the next prompt. */
+		onbargein?: (text: string) => void;
 	} = $props();
 
 	type VoiceMode = 'web-speech' | 'whisper' | 'checking' | 'none';
@@ -53,37 +64,6 @@
 	let engineLabel = $state('');
 	let sttReason = $state('');
 	let focused = $state(false);
-
-	// Voice recognition — the final transcript leaves through the same `send`
-	// path as typed input, so there is only one way to reach the model.
-	let recognition: {
-		start: () => void;
-		stop: () => void;
-		onresult: ((event: unknown) => void) | null;
-		onerror: ((event: unknown) => void) | null;
-		onend: ((event: unknown) => void) | null;
-	} | null = null;
-
-	/** Web Speech failure codes → copy the user actually acts on. */
-	function speechErrorText(code: unknown): string {
-		switch (code) {
-			case 'no-speech':
-				return 'No speech was detected — nothing was sent.';
-			case 'not-allowed':
-			case 'service-not-allowed':
-				return 'Microphone access was blocked by the browser — nothing was sent.';
-			case 'audio-capture':
-				return 'No microphone found — nothing was sent.';
-			case 'network':
-				return 'The speech service is unreachable — check your connection and try again.';
-			case 'language-not-supported':
-				return 'This language is not supported by the speech service.';
-			case 'aborted':
-				return '';
-			default:
-				return `Speech recognition failed${typeof code === 'string' && code ? ` (${code})` : ''} — nothing was sent.`;
-		}
-	}
 
 	function reportError(message: string) {
 		if (!message) return;
@@ -107,61 +87,58 @@
 		submit();
 	}
 
+	// ── hands-free + barge-in state (#2/#3) ──────────────────────────────
+	// Wake loop: continuous recognition; only utterances starting with the
+	// wake phrase ("Hey Globe") are sent. While TTS plays, every final
+	// utterance is classified (#lib/bargeIn): echo is dropped silently,
+	// barge-in stops the reply and becomes the next prompt. Returns true
+	// when the utterance was consumed by the gate (never sent as a prompt).
+	let recentSpoken: string[] = [];
+	let wakeListening = $state(false);
+
+	function noteSpoken(sentence: string) {
+		const clean = sentence.replace(/\s+/g, ' ').trim();
+		if (!clean) return;
+		recentSpoken = [...recentSpoken.slice(-7), clean];
+	}
+
+	function gateHeard(text: string): boolean {
+		const value = text.trim();
+		if (!value) return true;
+		if (speaking && recentSpoken.length > 0) {
+			const verdict = classifyHeardWhileSpeaking(value, recentSpoken);
+			if (verdict === 'echo') return true; // our own voice — ignore
+			if (verdict === 'barge-in') {
+				// Talking over us: stop the reply, take this as the prompt.
+				// Wake phrase is optional on a barge-in (already addressed).
+				const prompt = stripWakePhrase(value) ?? value;
+				onbargein(prompt);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	function commitWakeTranscript(text: string) {
+		if (gateHeard(text)) return;
+		const prompt = stripWakePhrase(text);
+		if (prompt === null) return; // not addressed to us — keep listening
+		if (!prompt) {
+			// Woken with nothing after it: stay armed for the follow-up.
+			voiceText = `“${WAKE_PHRASE}…”`;
+			return;
+		}
+		voiceError = '';
+		input = prompt;
+		// Bypass the `disabled` submit guard: hands-free is the point.
+		onsend(prompt);
+		input = '';
+	}
+
 	function setListening(value: boolean) {
 		if (isListening === value) return;
 		isListening = value;
 		onlisteningchange(value);
-	}
-
-	function buildRecognition(rawCtor: unknown) {
-		const Ctor = rawCtor as new () => Record<string, unknown>;
-		const instance = new Ctor();
-		instance['continuous'] = false;
-		instance['interimResults'] = true;
-		instance['lang'] = 'en-US';
-		instance['onresult'] = (event: {
-			resultIndex: number;
-			results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }>;
-		}) => {
-			let transcript = '';
-			for (let i = event.resultIndex; i < event.results.length; i++) {
-				transcript += event.results[i][0].transcript;
-			}
-			voiceText = transcript;
-			const last = event.results[event.results.length - 1];
-			if (last.isFinal) {
-				voiceText = '';
-				voiceError = '';
-				commitTranscript(transcript);
-			}
-		};
-		instance['onerror'] = (event: { error?: unknown }) => {
-			setListening(false);
-			voiceText = '';
-			// A recognized failure must surface (P1-7): previously every error
-			// silently cleared the state and the transcript vanished.
-			reportError(speechErrorText(event?.error));
-			// `network` = the cloud speech backend is unreachable from this
-			// renderer (key-less embedded Chromium such as the Electron
-			// shell, or blocked egress). Don't dead-end: probe the local
-			// Whisper engine and switch to it when the server offers one,
-			// so the next mic tap records locally instead of retrying a
-			// service that will never answer from here.
-			if (shouldFailoverToLocal(event?.error)) {
-				void probeServer().then((available) => {
-					if (available) {
-						reportError(
-							'Browser speech service unreachable — switched to the local speech engine. Tap the mic again.'
-						);
-					}
-				});
-			}
-		};
-		instance['onend'] = () => {
-			setListening(false);
-			voiceText = '';
-		};
-		recognition = instance as unknown as typeof recognition;
 	}
 
 	// ── fallback engine: record → POST /api/stt ──────────────────────────
@@ -258,6 +235,133 @@
 		recordTimer = setTimeout(() => void stopFallback(), MAX_RECORD_MS);
 	}
 
+	// ── hands-free wake loop (#2): record → local Whisper → wake gate ────
+	// Local Whisper only — no Google speech service, ever. The loop records
+	// short bursts, transcribes each on the server, and only an utterance
+	// starting with "Hey Globe" (or a barge-in while speaking) is sent.
+	let wakeStream: MediaStream | null = null;
+	let wakeRecorder: MediaRecorder | null = null;
+	let wakeChunks: Blob[] = [];
+	let wakeBurstTimer: ReturnType<typeof setTimeout> | null = null;
+	let wakeTranscribing = false;
+
+	function wakeRelease() {
+		if (wakeBurstTimer) {
+			clearTimeout(wakeBurstTimer);
+			wakeBurstTimer = null;
+		}
+		if (wakeRecorder && wakeRecorder.state !== 'inactive') {
+			try {
+				wakeRecorder.stop();
+			} catch {
+				/* already stopped */
+			}
+		}
+		wakeRecorder = null;
+		wakeStream?.getTracks().forEach((t) => t.stop());
+		wakeStream = null;
+		wakeListening = false;
+		setListening(false);
+	}
+
+	function wakeArmBurst() {
+		if (!wakeListening || !wakeStream || typeof MediaRecorder === 'undefined') return;
+		try {
+			const mime = pickMimeType();
+			wakeRecorder = mime
+				? new MediaRecorder(wakeStream, { mimeType: mime })
+				: new MediaRecorder(wakeStream);
+		} catch {
+			return;
+		}
+		wakeChunks = [];
+		wakeRecorder.ondataavailable = (e) => {
+			if (e.data && e.data.size > 0) wakeChunks.push(e.data);
+		};
+		wakeRecorder.onstop = () => {
+			const blob = new Blob(wakeChunks, { type: wakeRecorder?.mimeType || 'audio/webm' });
+			wakeChunks = [];
+			if (wakeListening && !wakeTranscribing) void wakeBurstTranscribe(blob);
+			else if (wakeListening) wakeArmBurst();
+		};
+		wakeRecorder.onerror = () => {
+			if (wakeListening) wakeArmBurst();
+		};
+		try {
+			wakeRecorder.start(250);
+		} catch {
+			return;
+		}
+		// Burst window: 6s is enough for "Hey Globe, …" and bounds the
+		// Whisper round-trip the wake check pays per burst.
+		wakeBurstTimer = setTimeout(() => {
+			if (wakeRecorder && wakeRecorder.state !== 'inactive') {
+				try {
+					wakeRecorder.stop();
+				} catch {
+					/* ignore */
+				}
+			}
+			wakeBurstTimer = null;
+		}, 6_000);
+	}
+
+	async function wakeBurstTranscribe(blob: Blob) {
+		if (blob.size === 0) {
+			if (wakeListening) wakeArmBurst();
+			return;
+		}
+		wakeTranscribing = true;
+		isTranscribing = true;
+		try {
+			const audio = await blobToBase64(blob);
+			const language = (navigator.language ?? '').split('-')[0];
+			const response = await fetch('/api/stt', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ audio, mimeType: blob.type, language })
+			});
+			const data = (await response.json().catch(() => null)) as {
+				text?: string;
+				error?: string;
+			} | null;
+			if (!response.ok)
+				throw new Error(data?.error || `Speech engine error (HTTP ${response.status})`);
+			const text = (data?.text ?? '').trim();
+			if (text) commitWakeTranscript(text);
+		} catch {
+			/* wake bursts fail silently — the loop must survive a flaky engine */
+		} finally {
+			wakeTranscribing = false;
+			isTranscribing = false;
+			if (wakeListening) wakeArmBurst();
+		}
+	}
+
+	async function startWakeLoop() {
+		if (wakeListening) return;
+		if (typeof navigator.mediaDevices?.getUserMedia !== 'function') {
+			reportError('Hands-free needs a microphone — nothing was sent.');
+			return;
+		}
+		try {
+			wakeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+		} catch {
+			reportError('Microphone access was denied — allow the mic and try again.');
+			return;
+		}
+		wakeListening = true;
+		setListening(true);
+		voiceText = `Say “${WAKE_PHRASE}” to talk`;
+		wakeArmBurst();
+	}
+
+	function stopWakeLoop() {
+		wakeListening = false;
+		wakeRelease();
+		voiceText = '';
+	}
+
 	async function stopFallback() {
 		if (recordTimer) {
 			clearTimeout(recordTimer);
@@ -292,7 +396,12 @@
 			if (!response.ok) {
 				throw new Error(data?.error || `Speech engine error (HTTP ${response.status})`);
 			}
-			commitTranscript(data?.text ?? '');
+			const heard = data?.text ?? '';
+			// Barge-in gate (#3) runs before the wake gate: while TTS plays,
+			// echo of our own voice must never become a prompt, and a real
+			// interruption stops the reply. Push-to-talk path only — the
+			// wake loop gates in commitWakeTranscript.
+			if (!gateHeard(heard)) commitTranscript(heard);
 		} catch (err) {
 			reportError(
 				err instanceof Error && err.message
@@ -329,7 +438,7 @@
 			// voice instead of leaving a bare server reason.
 			if (isElectronUserAgent(navigator.userAgent)) {
 				sttReason +=
-					' Browser speech recognition is unavailable in the desktop app — install the local speech engine (faster-whisper) and restart.';
+					' Install the local speech engine (faster-whisper) and restart the desktop app.';
 			}
 			return false;
 		} catch {
@@ -340,58 +449,61 @@
 	}
 
 	onMount(() => {
-		const win = window as unknown as {
-			SpeechRecognition?: unknown;
-			webkitSpeechRecognition?: unknown;
-		};
-		const Ctor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
 		const hasRecorder =
 			typeof navigator.mediaDevices?.getUserMedia === 'function' &&
 			typeof MediaRecorder !== 'undefined';
-		// Electron's embedded Chromium exposes SpeechRecognition but cannot
-		// reach Google's speech backend (no embedded API key), so there the
-		// local engine is primary — see #lib/voiceEngine. Real Chrome keeps
-		// Web Speech, with the `network` failover above as its safety net.
+		// Local Whisper only (#2): no Google speech service anywhere. The
+		// packaged Electron shell and every browser share this one path —
+		// record locally, transcribe on the server via /api/stt.
 		const choice = resolveInitialVoiceEngine({
 			userAgent: navigator.userAgent,
-			hasWebSpeech: Boolean(Ctor),
+			hasWebSpeech: false,
 			hasRecorder
 		});
-		if (choice === 'web-speech' && Ctor) {
-			voiceMode = 'web-speech';
-			engineLabel = 'WEB SPEECH';
-			buildRecognition(Ctor);
-		} else if (choice === 'probe-whisper') {
+		if (choice === 'probe-whisper') {
 			void probeServer();
 		} else {
 			voiceMode = 'none';
-			sttReason = 'This browser offers no speech recognition and no microphone recorder.';
+			sttReason = 'This browser offers no microphone recorder.';
 		}
+		// Barge-in echo memory (#3): the page broadcasts each spoken
+		// sentence; keep the last few so echo can be recognised.
+		const onSpoken = (e: Event) => {
+			const detail = (e as CustomEvent<string>).detail;
+			if (typeof detail === 'string') noteSpoken(detail);
+		};
+		window.addEventListener('glob:spoken', onSpoken);
+		// Hands-free (#2): start/stop with the page-level toggle + engine.
+		$effect(() => {
+			if (handsFree && wakeArmed && voiceMode === 'whisper') {
+				void startWakeLoop();
+			} else if (!handsFree) {
+				stopWakeLoop();
+			}
+		});
+		// Cleanup on unmount handled by SvelteKit navigation; ensure mic
+		// tracks never outlive the component.
+		return () => {
+			window.removeEventListener('glob:spoken', onSpoken);
+			stopWakeLoop();
+			releaseMic();
+		};
 	});
 
 	function toggleVoice() {
 		if (isTranscribing) return;
+		if (wakeListening) {
+			stopWakeLoop();
+			return;
+		}
 		if (isListening) {
 			if (voiceMode === 'whisper') {
 				void stopFallback();
-			} else if (recognition) {
-				recognition.stop();
-				setListening(false);
-				voiceText = '';
 			}
 			return;
 		}
 
 		voiceError = '';
-		if (voiceMode === 'web-speech' && recognition) {
-			try {
-				recognition.start();
-				setListening(true);
-			} catch {
-				reportError('Speech recognition could not start — nothing was sent.');
-			}
-			return;
-		}
 		if (voiceMode === 'whisper') {
 			void startFallback();
 			return;
@@ -427,6 +539,25 @@
 		inputEl?.focus();
 	}
 
+	// Hands-free (#2) lives outside onMount so prop changes drive it even
+	// before any user interaction; same for the spoken-sentence memory.
+	$effect(() => {
+		if (typeof window === 'undefined') return;
+		const onSpoken = (e: Event) => {
+			const detail = (e as CustomEvent<string>).detail;
+			if (typeof detail === 'string') noteSpoken(detail);
+		};
+		window.addEventListener('glob:spoken', onSpoken);
+		return () => window.removeEventListener('glob:spoken', onSpoken);
+	});
+	$effect(() => {
+		if (handsFree && wakeArmed && voiceMode === 'whisper') {
+			void startWakeLoop();
+		} else if (!handsFree) {
+			stopWakeLoop();
+		}
+	});
+
 	$effect(() => {
 		if (typeof window === 'undefined') return;
 		window.addEventListener('glob:focus-composer', focusFromChrome);
@@ -444,13 +575,11 @@
 	const micTitle = $derived(
 		isListening
 			? 'Stop listening'
-			: voiceMode === 'web-speech'
-				? 'Voice input (browser speech recognition)'
-				: voiceMode === 'whisper'
-					? 'Voice input (local Whisper on the server)'
-					: voiceMode === 'checking'
-						? 'Voice input — checking the local speech engine…'
-						: `Voice input unavailable — ${sttReason || 'no speech engine'}`
+			: voiceMode === 'whisper'
+				? 'Voice input (local Whisper on the server)'
+				: voiceMode === 'checking'
+					? 'Voice input — checking the local speech engine…'
+					: `Voice input unavailable — ${sttReason || 'no speech engine'}`
 	);
 
 	const placeholder = $derived(

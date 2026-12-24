@@ -32,10 +32,10 @@ describe('resolveInitialVoiceEngine', () => {
 		).toBe('probe-whisper');
 	});
 
-	it('uses Web Speech in real Chrome/Chromium browsers', () => {
+	it('uses the local Whisper engine in real Chrome too (no Google speech service)', () => {
 		expect(
 			resolveInitialVoiceEngine({ userAgent: CHROME_UA, hasWebSpeech: true, hasRecorder: true })
-		).toBe('web-speech');
+		).toBe('probe-whisper');
 	});
 
 	it('probes Whisper when Web Speech is absent but recording is possible', () => {

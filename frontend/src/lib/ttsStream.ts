@@ -51,8 +51,8 @@ export interface TtsStreamCallbacks {
 	onFirstFrame?: (ms: number) => void;
 	/** First chunk became audible, ms since `begin()` — the BLUEPRINT metric. */
 	onFirstAudio?: (ms: number) => void;
-	/** A sentence finished synthesising (index, ms since `begin()`). */
-	onChunk?: (index: number, ms: number) => void;
+	/** A sentence finished synthesising (index, ms since `begin()`, sentence text). */
+	onChunk?: (index: number, ms: number, text?: string) => void;
 	/** Non-fatal failure; the message already names the fix. */
 	onError?: (message: string) => void;
 }
@@ -64,6 +64,8 @@ interface Job {
 
 interface Ready {
 	url: string;
+	/** The sentence this audio came from — feeds the barge-in echo gate. */
+	text?: string;
 }
 
 type Frame = {
@@ -201,7 +203,7 @@ export class TtsStream {
 				return;
 			}
 
-			await this.readFrames(response, job.index);
+			await this.readFrames(response, job.index, job.text);
 		} catch (err) {
 			if (this.stopped || this.abortCtl?.signal.aborted) return;
 			if (control.signal.aborted) {
@@ -216,7 +218,11 @@ export class TtsStream {
 	}
 
 	/** Parse the SSE body: one audio frame per chunk, then `data: [DONE]`. */
-	private async readFrames(response: Response, fallbackIndex: number): Promise<void> {
+	private async readFrames(
+		response: Response,
+		fallbackIndex: number,
+		jobText?: string
+	): Promise<void> {
 		const body = response.body;
 		if (!body) {
 			this.fail('TTS stream returned no body');
@@ -259,7 +265,7 @@ export class TtsStream {
 						? frame.index
 						: fallbackIndex;
 				const contentType = typeof frame.contentType === 'string' ? frame.contentType : 'audio/wav';
-				this.accept(index, frame.audio, contentType);
+				this.accept(index, frame.audio, contentType, jobText);
 			}
 		}
 
@@ -270,7 +276,7 @@ export class TtsStream {
 		}
 	}
 
-	private accept(index: number, base64: string, contentType: string): void {
+	private accept(index: number, base64: string, contentType: string, text?: string): void {
 		let bytes: Uint8Array<ArrayBuffer>;
 		try {
 			const binary = atob(base64);
@@ -284,12 +290,12 @@ export class TtsStream {
 		}
 
 		const url = URL.createObjectURL(new Blob([bytes], { type: contentType }));
-		this.ready.set(index, { url });
+		this.ready.set(index, { url, text });
 		this.delivered += 1;
 
 		const ms = performance.now() - this.startedAt;
 		if (this.delivered === 1) this.callbacks.onFirstFrame?.(ms);
-		this.callbacks.onChunk?.(index, ms);
+		this.callbacks.onChunk?.(index, ms, text);
 
 		this.playNext();
 		this.maybeSettle();

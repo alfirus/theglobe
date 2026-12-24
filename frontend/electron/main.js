@@ -4,12 +4,22 @@
 // starts that server on a stable loopback port and opens a window on it, so the
 // packaged .app carries no separate server runtime — the Electron binary runs
 // the server as a child (ELECTRON_RUN_AS_NODE).
-import { app, BrowserWindow, dialog, shell } from 'electron';
+//
+// Window (#1, OpenUltron-scan follow-up): frameless + transparent floating
+// shell. Transparency is a renderer contract, not just a flag — see
+// ./windowConfig.js. The window starts opaque (splash readable) and the
+// renderer flips itself transparent once its canvas runs with alpha
+// (`window.__globeAlphaReady`, see #lib/glob/NeuralGlobe.svelte); drag
+// regions are painted by the renderer (`-webkit-app-region: drag` in
+// app.css). A tray icon + autostart toggle keep the floating globe
+// reachable without a taskbar window.
+import { app, BrowserWindow, dialog, Menu, nativeImage, shell, Tray } from 'electron';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import http from 'node:http';
 import { homedir } from 'node:os';
 import { getStablePort } from './port.js';
+import { buildWindowOptions } from './windowConfig.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,6 +36,8 @@ const START_TIMEOUT_MS = 30_000;
 
 let serverProcess = null;
 let mainWindow = null;
+let tray = null;
+let quitting = false;
 
 /** `build/index.js` in dev, `Contents/Resources/server/index.js` when packaged. */
 function serverEntry() {
@@ -131,33 +143,105 @@ async function startServer() {
 }
 
 const LOADING_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>The Globe</title>
-<style>html,body{height:100%;margin:0;background:#000;color:#7fb3ff;font:16px/1.4 -apple-system,system-ui,sans-serif;display:grid;place-items:center}
+<style>html,body{height:100%;margin:0;background:#050b1a;color:#7fb3ff;font:16px/1.4 -apple-system,system-ui,sans-serif;display:grid;place-items:center}
 .spinner{width:28px;height:28px;border:3px solid #16304f;border-top-color:#7fb3ff;border-radius:50%;animation:spin 0.9s linear infinite;margin:0 auto 14px}
 @keyframes spin{to{transform:rotate(360deg)}}</style></head>
 <body><div style="text-align:center"><div class="spinner"></div>Waking the Globe…</div></body></html>`;
 
-function createWindow() {
-	mainWindow = new BrowserWindow({
-		width: 1280,
-		height: 860,
-		minWidth: 720,
-		minHeight: 480,
-		backgroundColor: '#000000',
-		title: 'The Globe',
-		autoHideMenuBar: true,
-		webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
-	});
+function createWindow(alphaReady = false) {
+	const win = new BrowserWindow(buildWindowOptions(alphaReady));
+	mainWindow = win;
 
-	mainWindow.webContents.setWindowOpenHandler(({ url: target }) => {
+	win.webContents.setWindowOpenHandler(({ url: target }) => {
 		shell.openExternal(target);
 		return { action: 'deny' };
 	});
-	mainWindow.on('closed', () => {
-		mainWindow = null;
+	win.on('closed', () => {
+		if (mainWindow === win) mainWindow = null;
 	});
 
-	// Show the window immediately with a splash, then swap in the app.
-	mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(LOADING_HTML)}`);
+	// Frameless floating shell: closing the window hides to the tray
+	// instead of quitting (the server child must never outlive the app,
+	// and the tray is the way back). Quit happens via the tray menu or
+	// Cmd/Ctrl+Q. The splash stays opaque; the renderer flips alpha on.
+	win.on('close', (event) => {
+		if (!quitting && tray) {
+			event.preventDefault();
+			win.hide();
+		}
+	});
+
+	// Show the window with a splash, then swap in the app.
+	win.webContents.once('did-finish-load', () => win.show());
+	win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(LOADING_HTML)}`);
+	return win;
+}
+
+/** Show/focus the floating window (recreates it if it was closed). */
+function showWindow() {
+	if (!mainWindow || mainWindow.isDestroyed()) {
+		const win = createWindow(false);
+		win.show();
+		return;
+	}
+	if (mainWindow.isMinimized()) mainWindow.restore();
+	mainWindow.show();
+	mainWindow.focus();
+}
+
+/** Tray icon + menu: Show/Hide, always-on-top, autostart, Quit. */
+function createTray() {
+	const iconPath = path.join(here, 'tray-icon.png');
+	let icon;
+	try {
+		icon = existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
+	} catch {
+		icon = nativeImage.createEmpty();
+	}
+	if (icon.isEmpty()) return; // no asset (dev checkout) — tray is optional
+
+	tray = new Tray(icon);
+	tray.setToolTip('The Globe');
+	const rebuild = () => {
+		const onTop = mainWindow && !mainWindow.isDestroyed() ? mainWindow.isAlwaysOnTop() : false;
+		const login = app.getLoginItemSettings().openAtLogin;
+		tray.setContextMenu(
+			Menu.buildFromTemplate([
+				{
+					label: mainWindow && mainWindow.isVisible() ? 'Hide Globe' : 'Show Globe',
+					click: () => {
+						if (mainWindow && mainWindow.isVisible()) mainWindow.hide();
+						else showWindow();
+					}
+				},
+				{
+					label: 'Always on top',
+					type: 'checkbox',
+					checked: onTop,
+					click: (item) => mainWindow?.setAlwaysOnTop(item.checked)
+				},
+				{
+					label: 'Start at login',
+					type: 'checkbox',
+					checked: login,
+					// Linux has no login-item API; the menu item stays visible
+					// but Electron no-ops there (see windowConfig policy).
+					click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked })
+				},
+				{ type: 'separator' },
+				{
+					label: 'Quit The Globe',
+					click: () => {
+						quitting = true;
+						app.quit();
+					}
+				}
+			])
+		);
+	};
+	tray.on('click', () => showWindow());
+	tray.on('right-click', rebuild);
+	rebuild();
 }
 
 function showError(err) {
@@ -176,15 +260,13 @@ if (!gotLock) {
 	app.quit();
 } else {
 	app.on('second-instance', () => {
-		if (mainWindow) {
-			if (mainWindow.isMinimized()) mainWindow.restore();
-			mainWindow.focus();
-		}
+		showWindow();
 	});
 
 	app.whenReady().then(async () => {
 		// Splash first, so something is on screen while the server boots.
 		createWindow();
+		createTray();
 		try {
 			const url = await startServer();
 			if (mainWindow) await mainWindow.loadURL(url);
@@ -193,12 +275,19 @@ if (!gotLock) {
 		}
 	});
 
+	app.on('activate', () => {
+		// macOS dock click after a hide-to-tray: bring the globe back.
+		showWindow();
+	});
+
 	app.on('window-all-closed', () => {
-		// Quit on every platform: the Node server child must not outlive the app.
-		app.quit();
+		// Quit on every platform when there is no tray to hide to: the Node
+		// server child must not outlive the app. With a tray, closing hides.
+		if (!tray) app.quit();
 	});
 
 	app.on('before-quit', () => {
+		quitting = true;
 		if (serverProcess && !serverProcess.killed) {
 			serverProcess.kill('SIGTERM');
 			serverProcess = null;

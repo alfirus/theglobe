@@ -51,6 +51,27 @@ body {
 	font-family: var(--font-body);
 }
 
+/*
+ * Transparent floating shell (#1): once the globe canvas is alpha-ready
+ * (class set by NeuralGlobe on mount), the page background goes clear so
+ * the packaged Electron window shows the desktop through. In a browser
+ * tab nothing changes visually — the navy still shows through the
+ * canvas's transparent clear instead of a painted scene background.
+ * Window dragging is scoped to the TopBar header (see TopBar.svelte),
+ * NOT the whole body: the globe canvas needs its pointer events for
+ * drag-to-rotate, and an app-region would swallow them.
+ */
+html.globe-alpha-ready,
+html.globe-alpha-ready body {
+	background: transparent;
+}
+html.globe-alpha-ready button,
+html.globe-alpha-ready input,
+html.globe-alpha-ready a,
+html.globe-alpha-ready .no-drag {
+	-webkit-app-region: no-drag;
+}
+
 body {
 	margin: 0;
 	padding: 0;
