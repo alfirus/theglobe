@@ -1,7 +1,7 @@
 // The Globe — Electron shell.
 //
 // The app itself is the adapter-node build (`build/index.js`): this process
-// starts that server on a free loopback port and opens a window on it, so the
+// starts that server on a stable loopback port and opens a window on it, so the
 // packaged .app carries no separate server runtime — the Electron binary runs
 // the server as a child (ELECTRON_RUN_AS_NODE).
 import { app, BrowserWindow, dialog, shell } from 'electron';
@@ -9,9 +9,17 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import http from 'node:http';
 import { homedir } from 'node:os';
-import net from 'node:net';
+import { getStablePort } from './port.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+// Pin the app name to the CURRENT effective value (package.json "name").
+// Electron derives the userData path from the app name, so this path holds
+// the settings file and all IndexedDB/localStorage history — renaming the
+// package must never silently orphan them (same failure class as the
+// random-port origin bug). Do not "fix" this to "The Globe" without a
+// data migration: that would move userData and strand existing history.
+app.setName('frontend');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const START_TIMEOUT_MS = 30_000;
@@ -27,46 +35,11 @@ function serverEntry() {
 }
 
 /**
- * Preferred loopback port for the packaged server.
- *
- * This MUST be stable across launches: the BrowserWindow talks to
- * `http://127.0.0.1:<port>`, and IndexedDB/localStorage are origin-scoped —
- * a random port per launch meant a brand-new empty origin (a fresh
- * `http_127.0.0.1_<port>.indexeddb.leveldb` per restart) and conversation
- * history that "disappeared" on every restart while the old databases
- * sat orphaned on disk. The single-instance lock already prevents two
- * packaged instances racing for the port; if something else holds it,
- * we fall back to an ephemeral port (history is per-launch then, but the
- * app still runs).
+ * Port selection lives in ./port.js (unit-tested): the packaged server
+ * binds a stable preferred port so the BrowserWindow origin — and with
+ * it IndexedDB/localStorage — survives restarts. See port.js for why
+ * stability is load-bearing and why the value must not drift.
  */
-const PREFERRED_PORT = 47817;
-
-/** Loopback port the server will bind: the stable preferred port when free, else ephemeral. */
-function getStablePort() {
-	return new Promise((resolve) => {
-		const probe = net.createServer();
-		probe.once('error', () => {
-			// Preferred port taken — ephemeral fallback (see header note).
-			getFreePort().then(resolve, () => resolve(PREFERRED_PORT));
-		});
-		probe.listen(PREFERRED_PORT, '127.0.0.1', () => {
-			const { port } = probe.address();
-			probe.close(() => resolve(port));
-		});
-	});
-}
-
-/** Any free loopback port (ephemeral) — the collision fallback. */
-function getFreePort() {
-	return new Promise((resolve, reject) => {
-		const probe = net.createServer();
-		probe.once('error', reject);
-		probe.listen(0, '127.0.0.1', () => {
-			const { port } = probe.address();
-			probe.close((err) => (err ? reject(err) : resolve(port)));
-		});
-	});
-}
 
 /** Resolve once the server answers HTTP, reject on timeout or early exit. */
 function waitForServer(port, timeoutMs) {
@@ -118,7 +91,7 @@ async function startServer() {
 
 	// Voice input in the packaged app runs on the local Whisper engine
 	// (embedded Chromium has no usable Web Speech backend — see
-	// $lib/voiceEngine). Point the server at the shipped worker and, when
+	// #lib/voiceEngine). Point the server at the shipped worker and, when
 	// present, the dedicated STT venv interpreter; explicit shell env
 	// (STT_WORKER / STT_PYTHON) always wins.
 	const worker = app.isPackaged

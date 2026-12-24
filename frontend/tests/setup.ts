@@ -5,7 +5,7 @@ import path from 'node:path';
 /**
  * Per-test-file setup (runs before the test module is imported).
  *
- * 1. `$lib/config` captures `process.cwd()` at import time to locate
+ * 1. `#lib/config` captures `process.cwd()` at import time to locate
  *    `.globe-settings.json`. Chdir into a fresh, empty temp dir here so no test
  *    can ever read the developer's real settings file (which holds provider
  *    API keys) — and so every test file starts from an empty settings state.

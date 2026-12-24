@@ -59,7 +59,7 @@
 
 <aside class="thought" aria-label="AI thinking">
 	<header class="head">
-		<span class="live"><span class="pulse" class:idle={steps.length === 0}></span>THOUGHT</span>
+		<span class="live"><span class={{ pulse: true, idle: steps.length === 0 }}></span>THOUGHT</span>
 		{#if rate()}
 			<span class="rate">{rate()}</span>
 		{/if}

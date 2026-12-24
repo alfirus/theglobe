@@ -3,6 +3,8 @@ import { POST as postChat } from '../../src/routes/api/chat/+server';
 import { POST as postStt } from '../../src/routes/api/stt/+server';
 import { POST as postTts } from '../../src/routes/api/tts/+server';
 import { POST as postTtsStream } from '../../src/routes/api/tts/stream/+server';
+import { POST as postSettings } from '../../src/routes/api/settings/+server';
+import { POST as postHealth } from '../../src/routes/api/health/+server';
 import { call, clearSettingsFile, postJson, writeSettingsFile } from '../helpers';
 
 /**
@@ -38,6 +40,30 @@ describe('POST /api/* — loopback rate limits (P2-4)', () => {
 		let last: Response | null = null;
 		for (let i = 0; i < 61; i++) {
 			last = await call(postTts, postJson('/api/tts', { text: 'hello' }));
+		}
+		expect(last!.status).toBe(429);
+		expect(last!.headers.get('Retry-After')).toBeTruthy();
+	});
+
+	it('throttles POST /api/settings past 30 req/min', async () => {
+		// Each accepted POST rewrites the settings file; the burst proves the
+		// write path itself is throttled, not just engine spawns.
+		clearSettingsFile();
+		let last: Response | null = null;
+		for (let i = 0; i < 31; i++) {
+			last = await call(postSettings, postJson('/api/settings', {}));
+		}
+		expect(last!.status).toBe(429);
+		expect(last!.headers.get('Retry-After')).toBeTruthy();
+	});
+
+	it('throttles POST /api/health past 60 req/min', async () => {
+		// Empty bodies 400 before any upstream probe, so the burst measures
+		// the limiter gating the probe path, not upstream latency.
+		clearSettingsFile();
+		let last: Response | null = null;
+		for (let i = 0; i < 61; i++) {
+			last = await call(postHealth, postJson('/api/health', {}));
 		}
 		expect(last!.status).toBe(429);
 		expect(last!.headers.get('Retry-After')).toBeTruthy();

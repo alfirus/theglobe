@@ -23,11 +23,11 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			adapter: adapter(),
-			// Kit 3 removed the built-in $lib module; re-add it as an explicit
-			// alias so existing $lib imports keep resolving (Vite alias +
-			// generated $app/tsconfig paths both come from this).
-			alias: { $lib: 'src/lib' }
+			adapter: adapter()
+			// Kit 3 removed the built-in $lib module and deprecated the
+			// config.alias workaround; imports use the `#lib/*` subpath mapping
+			// in package.json ("imports") instead — resolved by Vite, Node,
+			// TypeScript and Vitest alike, with no deprecated Kit option.
 		})
 	],
 
@@ -39,7 +39,7 @@ export default defineConfig({
 	ssr: { noExternal: ['three', 'marked', 'dompurify'] },
 
 	// P0-4: bind dev and preview to loopback only — /api/* must never be
-	// reachable from the LAN. The shared-secret/Origin guard in $lib/config is
+	// reachable from the LAN. The shared-secret/Origin guard in #lib/config is
 	// the second line of defence (DNS rebinding, hostile local pages).
 	server: {
 		host: '127.0.0.1',

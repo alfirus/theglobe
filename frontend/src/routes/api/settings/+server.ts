@@ -8,7 +8,8 @@ import {
 	settingsToPublic,
 	SettingsValidationError,
 	writeSettings
-} from '$lib/config';
+} from '#lib/config';
+import { checkRateLimit } from '#lib/rateLimit';
 
 /**
  * GET /api/settings — key-free view of the settings.
@@ -32,6 +33,10 @@ export const GET: RequestHandler = async ({ request }) => {
 export const POST: RequestHandler = async ({ request }) => {
 	const denied = assertApiRequest(request);
 	if (denied) return denied;
+
+	// Every accepted POST rewrites the settings file — throttle before parsing.
+	const limited = checkRateLimit('settings');
+	if (limited) return limited;
 
 	let body: unknown;
 	try {

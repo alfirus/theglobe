@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
 	closeSync,
 	existsSync,
@@ -17,7 +17,7 @@ import {
 	resolveTts,
 	resolveTtsMaxConcurrent,
 	resolveTtsModelPath
-} from '$lib/config';
+} from '#lib/config';
 
 /**
  * TTS engine layer — the one place a synthesis call is turned into audio bytes.
@@ -43,7 +43,7 @@ import {
  * Security contract carried over from P0/D5 unchanged: text never reaches a
  * shell (`shell: false` everywhere) and never enters `argv` for the engines
  * that accept stdin (piper, Windows PowerShell, edge-tts `--file`). Key material
- * for the cloud engines is read through `$lib/config` and never logged.
+ * for the cloud engines is read through `#lib/config` and never logged.
  *
  * Engine table (`tts.provider` in settings) — unchanged from the route it was
  * extracted from:
@@ -578,6 +578,27 @@ function synthesize({
  * `~/.local/bin` on Unix) — so those locations are probed explicitly instead
  * of failing with ENOENT while the binary sits installed but unfindable.
  */
+/**
+ * Ordered `edge-tts` candidate paths for a home dir. Newest Python first:
+ * Microsoft breaks old clients server-side (the Sec-MS-GEC token change
+ * made edge-tts 7.2.8 fail with 403), so a stale install under an old
+ * Python must never shadow a current one — oldest-first probing caused
+ * exactly that outage. Exported for tests.
+ */
+export function edgeTtsCandidates(home: string, pyVersion: string): string[] {
+	const versions = ['3.14', '3.13', '3.12', '3.11', '3.10', '3.9'];
+	const ordered = pyVersion ? [pyVersion, ...versions] : versions;
+	const seen = new Set<string>();
+	return [
+		...ordered
+			.filter((v) => (seen.has(v) ? false : (seen.add(v), true)))
+			.map((v) => `${home}/Library/Python/${v}/bin/edge-tts`),
+		`${home}/.local/bin/edge-tts`,
+		`/opt/homebrew/bin/edge-tts`,
+		`/usr/local/bin/edge-tts`
+	];
+}
+
 function resolveCli(cmd: string): string {
 	if (cmd.includes('/') || cmd.includes('\\')) return cmd;
 	// os.homedir() survives a stripped environment where HOME/USERPROFILE are
@@ -590,17 +611,8 @@ function resolveCli(cmd: string): string {
 			/* fall through to PATH lookup */
 		}
 	}
-	const py = process.versions.python ?? '';
-	const candidates = [
-		// macOS `pip3 install --user edge-tts` (Python 3.9–3.14 layout).
-		...['3.9', '3.10', '3.11', '3.12', '3.13', '3.14'].map(
-			(v) => `${home}/Library/Python/${v}/bin/${cmd}`
-		),
-		`${home}/.local/bin/${cmd}`,
-		`/opt/homebrew/bin/${cmd}`,
-		`/usr/local/bin/${cmd}`
-	];
-	if (py) candidates.unshift(`${home}/Library/Python/${py}/bin/${cmd}`);
+	const candidates =
+		cmd === 'edge-tts' ? edgeTtsCandidates(home, process.versions.python ?? '') : [];
 	for (const full of candidates) {
 		try {
 			if (existsSync(full) && statSync(full).isFile()) return full;
@@ -609,6 +621,61 @@ function resolveCli(cmd: string): string {
 		}
 	}
 	return cmd; // fall back to PATH lookup; ENOENT handler names the fix
+}
+
+/** Oldest edge-tts known to work against Microsoft's current token check. */
+export const MIN_EDGE_TTS_VERSION = '7.3.0';
+
+/** Extract the version from `edge-tts --version` output (`edge-tts 7.4.2`). */
+export function parseEdgeTtsVersion(output: string): string | null {
+	const m = /(\d+)\.(\d+)\.(\d+)/.exec(output);
+	return m ? `${m[1]}.${m[2]}.${m[3]}` : null;
+}
+
+/** True when `version` is at least MIN_EDGE_TTS_VERSION (numeric compare). */
+export function isSupportedEdgeTtsVersion(version: string): boolean {
+	const parse = (v: string): number[] => v.split('.').map((p) => Number.parseInt(p, 10) || 0);
+	const have = parse(version);
+	const want = parse(MIN_EDGE_TTS_VERSION);
+	for (let i = 0; i < 3; i++) {
+		if (have[i] !== want[i]) return have[i] > want[i];
+	}
+	return true;
+}
+
+let edgeStatusCache: { at: number; ok: boolean; message?: string } | null = null;
+
+/**
+ * Is a usable edge-tts CLI present (exists and new enough)? Cached for 60 s
+ * — `--version` spawns Python, and preflight runs per TTS request. A stale
+ * CLI fails with a server-side 403 at synthesis time, so "present but
+ * outdated" is reported here with the upgrade command instead.
+ */
+export function edgeTtsStatus(): { ok: boolean; message?: string } {
+	const now = Date.now();
+	if (edgeStatusCache && now - edgeStatusCache.at < 60_000) return edgeStatusCache;
+	const notRunnable =
+		'edge-tts CLI not found or not runnable — install it (`pip install -U edge-tts`) or switch the TTS engine in Settings';
+	let value: { ok: boolean; message?: string };
+	try {
+		const cli = resolveCli('edge-tts');
+		const r = spawnSync(cli, ['--version'], { encoding: 'utf-8', timeout: 5_000 });
+		const version = parseEdgeTtsVersion(`${r.stdout ?? ''}${r.stderr ?? ''}`);
+		if (r.error || r.status !== 0 || !version) {
+			value = { ok: false, message: notRunnable };
+		} else if (!isSupportedEdgeTtsVersion(version)) {
+			value = {
+				ok: false,
+				message: `edge-tts CLI is outdated (found ${version}, need >= ${MIN_EDGE_TTS_VERSION}) — upgrade it (\`pip install -U edge-tts\`) or switch the TTS engine in Settings`
+			};
+		} else {
+			value = { ok: true };
+		}
+	} catch {
+		value = { ok: false, message: notRunnable };
+	}
+	edgeStatusCache = { at: now, ...value };
+	return value;
 }
 
 function runEdgeTts(
@@ -778,6 +845,18 @@ export function preflightTts(settings: Settings = readSettings()): TtsPreflight 
 		const { modelPath, error } = resolveTtsModelPath(settings);
 		if (!modelPath) return { status: 503, message: error ?? 'TTS is not available' };
 	}
+	if (tts.provider === 'edge') {
+		// A missing/outdated CLI otherwise fails mid-stream after the SSE
+		// response has committed; preflight turns it into a real HTTP status.
+		const status = edgeTtsStatus();
+		if (!status.ok) return { status: 503, message: status.message ?? 'edge TTS is not available' };
+	}
+	if (tts.provider === 'system' && platform() === 'darwin' && !existsSync('/usr/bin/say')) {
+		return {
+			status: 503,
+			message: 'System voice (`say`) not found on this Mac — switch the TTS engine in Settings'
+		};
+	}
 	return null;
 }
 
@@ -837,7 +916,7 @@ async function dispatchChunk(
 		}
 	}
 	if (tts.provider === 'openai' || tts.provider === 'elevenlabs') {
-		// Resolved once by $lib/config (settings → engine env → ''); the route
+		// Resolved once by #lib/config (settings → engine env → ''); the route
 		// never logs it and the cloud engines only ever see it in a header.
 		const credential = tts.apiKey;
 		const { body, contentType } = await runCloudTts({

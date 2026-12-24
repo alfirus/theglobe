@@ -96,7 +96,7 @@
 
 		<div class="chips" role="group" aria-label="Agent state">
 			{#each chips as chip (chip.id)}
-				<span class="chip" class:active={hudState === chip.id} data-state={chip.id}>
+				<span class={{ chip: true, active: hudState === chip.id }} data-state={chip.id}>
 					<span class="chip-dot"></span>
 					{chip.label.toUpperCase()}
 				</span>

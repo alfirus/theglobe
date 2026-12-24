@@ -14,14 +14,21 @@
  * that fire bursts within one file use `resetRateLimits()`.
  */
 
-export type RateLimitBucket = 'chat' | 'stt' | 'tts' | 'tts-stream';
+export type RateLimitBucket =
+	'chat' | 'stt' | 'tts' | 'tts-stream' | 'settings' | 'health' | 'files' | 'files-list';
 
 /** Requests allowed per 60 s window, per bucket. */
 const LIMITS: Record<RateLimitBucket, number> = {
 	chat: 90,
 	stt: 30,
 	tts: 60,
-	'tts-stream': 180
+	'tts-stream': 180,
+	// Settings writes hit disk per call; health probes hit the upstream.
+	// Human-paced UI use (change events, panel opens) stays far below these.
+	settings: 30,
+	health: 60,
+	files: 60,
+	'files-list': 60
 };
 
 const WINDOW_MS = 60_000;

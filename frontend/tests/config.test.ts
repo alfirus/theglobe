@@ -9,11 +9,11 @@ import {
 	resolveProviderTimeoutMs,
 	sanitizeSettingsBody,
 	settingsToPublic
-} from '$lib/config';
+} from '#lib/config';
 import { apiRequest } from './helpers';
 
 /**
- * Unit tests for `$lib/config` — the security kernel every `/api/*` route
+ * Unit tests for `#lib/config` — the security kernel every `/api/*` route
  * shares (P1-5, card t_644b7899). Covers the P0 security contract:
  * upstream allow-list, key-free public settings view, `/api/*` request guard.
  */
@@ -248,11 +248,28 @@ describe('assertApiRequest — shared-secret guard for /api/*', () => {
 		});
 		expect(assertApiRequest(withEvidence)).toBeNull();
 	});
+
+	it('counts only an own-origin Referer as browser evidence when a secret is set', () => {
+		process.env.API_SERVER_KEY = 'shared-secret-value';
+		// Foreign and malformed referers are not evidence of a same-origin
+		// browser request — merely presenting a Referer header must not pass.
+		const foreign = apiRequest('/api/chat', {
+			headers: { referer: 'https://evil.example.com/page' }
+		});
+		expect(assertApiRequest(foreign)?.status).toBe(401);
+
+		const garbage = apiRequest('/api/chat', { headers: { referer: 'not a url' } });
+		expect(assertApiRequest(garbage)?.status).toBe(401);
+
+		// Default test host is localhost:5173 — a referer naming it is evidence.
+		const own = apiRequest('/api/chat', { headers: { referer: 'http://localhost:5173/chat' } });
+		expect(assertApiRequest(own)).toBeNull();
+	});
 });
 
 describe('PROVIDERS table', () => {
 	it('exposes exactly the seven documented providers, no key field in DEFAULTS', async () => {
-		const { DEFAULTS } = await import('$lib/config');
+		const { DEFAULTS } = await import('#lib/config');
 		expect([...PROVIDERS]).toEqual([
 			'hermes',
 			'lmstudio',

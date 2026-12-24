@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { cpus, freemem, loadavg, platform, totalmem, uptime } from 'node:os';
 import { promisify } from 'node:util';
 import type { RequestHandler } from './$types';
-import { assertApiRequest } from '$lib/config';
+import { assertApiRequest } from '#lib/config';
 
 /**
  * GET /api/stats — device stats for the status panel.

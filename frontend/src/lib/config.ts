@@ -34,7 +34,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { errorFields, logEvent } from '$lib/log';
+import { errorFields, logEvent } from '#lib/log';
 
 export const PROVIDERS = [
 	'hermes',
@@ -810,6 +810,22 @@ function safeEqual(a: string, b: string): boolean {
 	return timingSafeEqual(bufA, bufB);
 }
 
+/**
+ * True only when `Referer` is a parseable http(s) URL whose host exactly
+ * matches our own `Host` — a foreign or malformed referer is not evidence
+ * of a same-origin browser request (the step-3 rule below says so; merely
+ * presenting *some* Referer header must not satisfy it).
+ */
+function refererMatchesHost(referer: string | null, host: string | null): boolean {
+	if (!referer || !host) return false;
+	try {
+		const url = new URL(referer);
+		return (url.protocol === 'http:' || url.protocol === 'https:') && url.host === host;
+	} catch {
+		return false;
+	}
+}
+
 function isLoopbackHost(host: string | null): boolean {
 	if (!host) return false;
 	const name = host
@@ -892,7 +908,10 @@ export function assertApiRequest(request: Request): Response | null {
 	if (isLoopbackHost(host)) {
 		if (!key) return null; // no secret configured — loopback bind + Host check are the control
 
-		const browserEvidence = !!origin || site === 'same-origin' || !!request.headers.get('referer');
+		const browserEvidence =
+			!!origin ||
+			site === 'same-origin' ||
+			refererMatchesHost(request.headers.get('referer'), host);
 		if (browserEvidence) return null;
 
 		return errorResponse(401, 'Unauthorized');

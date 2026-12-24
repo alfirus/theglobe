@@ -85,7 +85,10 @@
 			{/if}
 			{#each conversations as conv (conv.id)}
 				<li>
-					<button class="row" class:active={conv.id === activeId} onclick={() => onselect(conv.id)}>
+					<button
+						class={{ row: true, active: conv.id === activeId }}
+						onclick={() => onselect(conv.id)}
+					>
 						<span class="row-main">
 							<span class="row-title">{conv.title}</span>
 							<span class="row-meta">

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import ChatBubble from '$lib/ChatBubble.svelte';
-	import type { Message } from '$lib/ChatBubble.svelte';
+	import ChatBubble from '#lib/ChatBubble.svelte';
+	import type { Message } from '#lib/ChatBubble.svelte';
 
 	/**
 	 * The transcript zone: four corner brackets + mid-edge ticks frame the
@@ -88,7 +88,7 @@
 				</div>
 				<div class="rule"></div>
 				<div class="body">
-					<ChatBubble message={msg} on:retry={(e) => onretry(e.detail.messageId)} />
+					<ChatBubble message={msg} {onretry} />
 				</div>
 			</article>
 		{/each}
@@ -96,7 +96,7 @@
 		{#if isThinking || isStreaming}
 			<div class="status-row" role="status">
 				<span class="status-left">
-					<span class="status-dot" class:streaming={isStreaming}></span>
+					<span class={{ 'status-dot': true, streaming: isStreaming }}></span>
 					<span class="status-label">{isStreaming ? 'SPEAKING' : 'THINKING'}</span>
 					<span class="status-sub">
 						{isStreaming ? `streaming from ${provider}` : `connecting to ${provider}`}

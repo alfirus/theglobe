@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { pushEvent, recentEvents, subscribe, fmtTime, type GlobTag } from '$lib/events';
+	import { pushEvent, recentEvents, subscribe, fmtTime, type GlobTag } from '#lib/events';
 
 	/**
 	 * Right-top GLOB LOG rail: a live feed of real app events — provider
@@ -52,7 +52,7 @@
 		onclick={() => (pinned = true)}
 		title={pinned ? 'Following live' : 'Resume live follow'}
 	>
-		<span class="live"><span class="pulse" class:paused={!pinned}></span>GLOB LOG</span>
+		<span class="live"><span class={{ pulse: true, paused: !pinned }}></span>GLOB LOG</span>
 		<span class="count">{events.length}</span>
 	</button>
 

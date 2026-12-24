@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { createEventDispatcher } from 'svelte';
-	import { logEvent, errorFields } from '$lib/log';
+	import { logEvent, errorFields } from '#lib/log';
 
 	export type HealthStatus = 'unknown' | 'healthy' | 'unhealthy' | 'checking';
 
@@ -10,10 +9,8 @@
 	 * validated by separate guards server-side.
 	 */
 	let { provider, mode = 'provider' }: { provider: string; mode?: 'provider' | 'agent' } = $props();
-	const dispatch = createEventDispatcher<{ recheck: void }>();
 
 	let status = $state<HealthStatus>('unknown');
-	let lastChecked = $state<number | null>(null);
 	let responseTime = $state<number | null>(null);
 	let error = $state<string>('');
 	let pollingTimer: ReturnType<typeof setTimeout> | null = null;
@@ -47,19 +44,13 @@
 				error = data.error || `HTTP ${res.status}`;
 				responseTime = null;
 			}
-			lastChecked = Date.now();
-
 			logEvent('health', 'chip_probe_ok', { provider, healthy: status === 'healthy' }, 'debug');
 		} catch (err) {
 			status = 'unhealthy';
 			error = err instanceof Error ? err.message : 'Probe failed';
 			responseTime = null;
-			lastChecked = Date.now();
 			logEvent('health', 'chip_probe_error', errorFields(err), 'error');
 		}
-
-		// Dispatch recheck so the parent can propagate to other chips
-		dispatch('recheck');
 	}
 
 	function startPolling() {

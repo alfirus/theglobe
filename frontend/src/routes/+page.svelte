@@ -1,36 +1,37 @@
 <script lang="ts">
 	import { browser } from '$app/env';
-	import NeuralGlobe, { type GlobeState } from '$lib/glob/NeuralGlobe.svelte';
-	import type { Message } from '$lib/ChatBubble.svelte';
-	import Settings, { type UplinkSelection } from '$lib/Settings.svelte';
-	import type { Provider } from '$lib/Settings.svelte';
-	import type { Agent, UplinkMode } from '$lib/Settings.svelte';
-	import * as db from '$lib/db';
+	import type { Component, ComponentProps } from 'svelte';
+	import type { GlobeState } from '#lib/glob/NeuralGlobe.svelte';
+	import type { Message } from '#lib/ChatBubble.svelte';
+	import Settings, { type UplinkSelection } from '#lib/Settings.svelte';
+	import type { Provider } from '#lib/Settings.svelte';
+	import type { Agent, UplinkMode } from '#lib/Settings.svelte';
+	import * as db from '#lib/db';
 	import {
 		ChatFailure,
 		classifyHttpFailure,
 		classifyThrownError,
 		streamError,
 		type ChatError
-	} from '$lib/chatError';
-	import { logEvent, errorFields } from '$lib/log';
-	import ProviderHealth from '$lib/ProviderHealth.svelte';
-	import { loadEffectiveSettings, readLocalSettings } from '$lib/settingsSync';
+	} from '#lib/chatError';
+	import { logEvent, errorFields } from '#lib/log';
+	import ProviderHealth from '#lib/ProviderHealth.svelte';
+	import { loadEffectiveSettings, readLocalSettings } from '#lib/settingsSync';
 
 	// Visor HUD (Direction B)
-	import Frame from '$lib/visor/Frame.svelte';
-	import LensOverlay from '$lib/visor/LensOverlay.svelte';
-	import TopBar, { type HudState } from '$lib/visor/TopBar.svelte';
-	import IconRail from '$lib/visor/IconRail.svelte';
-	import TelemetryRail, { type GlobeTelemetry } from '$lib/visor/TelemetryRail.svelte';
-	import TranscriptZone from '$lib/visor/TranscriptZone.svelte';
-	import Composer from '$lib/visor/Composer.svelte';
-	import ConversationsPanel from '$lib/visor/ConversationsPanel.svelte';
-	import FilesPanel from '$lib/visor/FilesPanel.svelte';
-	import ThoughtRail, { type ThoughtStep } from '$lib/visor/ThoughtRail.svelte';
-	import OpsLog from '$lib/visor/OpsLog.svelte';
-	import { pushEvent } from '$lib/events';
-	import { TtsStream } from '$lib/ttsStream';
+	import Frame from '#lib/visor/Frame.svelte';
+	import LensOverlay from '#lib/visor/LensOverlay.svelte';
+	import TopBar, { type HudState } from '#lib/visor/TopBar.svelte';
+	import IconRail from '#lib/visor/IconRail.svelte';
+	import TelemetryRail, { type GlobeTelemetry } from '#lib/visor/TelemetryRail.svelte';
+	import TranscriptZone from '#lib/visor/TranscriptZone.svelte';
+	import Composer from '#lib/visor/Composer.svelte';
+	import ConversationsPanel from '#lib/visor/ConversationsPanel.svelte';
+	import FilesPanel from '#lib/visor/FilesPanel.svelte';
+	import ThoughtRail, { type ThoughtStep } from '#lib/visor/ThoughtRail.svelte';
+	import OpsLog from '#lib/visor/OpsLog.svelte';
+	import { pushEvent } from '#lib/events';
+	import { TtsStream } from '#lib/ttsStream';
 
 	/**
 	 * In-memory conversation. Carries `createdAt`/`updatedAt` alongside the
@@ -113,6 +114,12 @@
 	// first read — the prop would stay undefined and start() would never fire
 	// (Mirza finding 1).
 	let currentAudio = $state.raw<HTMLAudioElement | null>(null);
+	// The globe (three.js) loads as a lazy chunk after first paint instead of
+	// blocking the initial bundle — the HUD/transcript are usable while it
+	// arrives. Type-only import above keeps GlobeState available statically.
+	let GlobeCanvas = $state<Component<
+		ComponentProps<typeof import('#lib/glob/NeuralGlobe.svelte').default>
+	> | null>(null);
 	let currentAudioUrl: string | null = null;
 	let selectedProvider = $state<Provider>(DEFAULT_PROVIDER);
 	let selectedAgent = $state<Agent>(DEFAULT_AGENT);
@@ -150,6 +157,10 @@
 
 	// In-flight chat request: the controller backs the stop button and the timeout.
 	let chatController: AbortController | null = null;
+	/** Conversation owning the in-flight stream, if any. Stream-end saves and
+	 *  selection/deletion guards key off this — never off whichever
+	 *  conversation happens to be active when the stream finishes. */
+	let streamingConvId: string | null = null;
 	let chatTimeout: ReturnType<typeof setTimeout> | null = null;
 	let stopRequested = false;
 	let timedOut = false;
@@ -326,7 +337,15 @@
 			);
 		}
 
-		// Load full conversation from IndexedDB (messages, title and timestamps)
+		// Load full conversation from IndexedDB (messages, title and timestamps).
+		// Skip that reload for the conversation currently streaming: its
+		// in-memory messages (placeholder + partial reply) are ahead of disk,
+		// and replacing them would discard the live reply. The stream-end
+		// save-by-id persists them when it finishes.
+		if (id === streamingConvId) {
+			jumpTick++;
+			return;
+		}
 		try {
 			const stored = await db.getConversation(id);
 			if (stored) {
@@ -350,6 +369,10 @@
 	}
 
 	async function deleteConversation(id: string) {
+		// Deleting the streaming conversation: stop its stream first so the
+		// abort lands before removal (the stream-end save then finds no
+		// conversation and correctly writes nothing back).
+		if (id === streamingConvId) stopGeneration();
 		conversations = conversations.filter((c) => c.id !== id);
 		if (activeConversationId === id) {
 			activeConversationId = null;
@@ -369,10 +392,8 @@
 		}
 	}
 
-	async function saveCurrentConversation() {
-		if (!activeConversationId) return;
-
-		const conv = conversations.find((c) => c.id === activeConversationId);
+	async function saveConversationById(id: string) {
+		const conv = conversations.find((c) => c.id === id);
 		if (!conv) return;
 		// Auto-generate the title from the first user message. The condition used to
 		// be inverted (M9): it only renamed conversations that already had a custom
@@ -405,6 +426,12 @@
 		} catch (err) {
 			console.error('Failed to save conversation:', err);
 		}
+	}
+
+	/** Save whichever conversation is active (non-stream paths: settings change). */
+	async function saveCurrentConversation() {
+		if (!activeConversationId) return;
+		await saveConversationById(activeConversationId);
 	}
 
 	// Read-replies-aloud toggle: persisted locally (it is a device preference, not
@@ -588,6 +615,10 @@
 		if (!text.trim() || !activeConversationId || isThinking) return;
 
 		const convId = activeConversationId;
+		// Remember whose stream this is: saves/guards at stream end must key off
+		// the captured id, not the active conversation (the user may switch
+		// conversations while this reply is still arriving).
+		streamingConvId = convId;
 
 		// Everything already in this conversation is the history for the request —
 		// everything except the message we are about to send (H6, API contract).
@@ -660,6 +691,33 @@
 		armChatTimeout(controller, activeUplinkId);
 
 		let assistantText = '';
+		// Snapshot throttle: flushing every token re-renders (and re-parses
+		// markdown for) the whole growing reply per delta — O(n²) on long
+		// replies. Batch bubble updates to at most one per 100 ms; the final
+		// flush below (and timer cleanup in `finally`) keeps the saved text
+		// exact. TTS still receives every delta immediately.
+		let snapshotTimer: ReturnType<typeof setTimeout> | null = null;
+		const flushSnapshot = (): void => {
+			if (snapshotTimer) {
+				clearTimeout(snapshotTimer);
+				snapshotTimer = null;
+			}
+			const snapshot = assistantText;
+			conversations = conversations.map((c) =>
+				c.id === convId
+					? {
+							...c,
+							messages: c.messages.map((m) =>
+								m.id === replyId ? { ...m, text: snapshot, pending: false } : m
+							)
+						}
+					: c
+			);
+		};
+		const scheduleSnapshot = (): void => {
+			if (snapshotTimer) return;
+			snapshotTimer = setTimeout(flushSnapshot, 100);
+		};
 
 		try {
 			const response = await fetch('/api/chat', {
@@ -774,20 +832,13 @@
 					// sentences start synthesising now, not after the reply ends.
 					if (ttsEnabled) tts.push(parsed.content);
 					thoughtElapsedMs = Date.now() - thoughtStart;
-					const snapshot = assistantText;
-					// First content byte → the skeleton becomes the real bubble.
-					conversations = conversations.map((c) =>
-						c.id === convId
-							? {
-									...c,
-									messages: c.messages.map((m) =>
-										m.id === replyId ? { ...m, text: snapshot, pending: false } : m
-									)
-								}
-							: c
-					);
+					// Throttled bubble flush (first byte still lands within 100 ms,
+					// replacing the skeleton promptly).
+					scheduleSnapshot();
 				}
 			}
+
+			flushSnapshot();
 
 			// A reply that never carried a content frame must not stay a skeleton.
 			conversations = conversations.map((c) =>
@@ -823,7 +874,9 @@
 				void speakStreamed(assistantText);
 			}
 
-			await saveCurrentConversation();
+			// Save the conversation that owns this stream — the user may have
+			// switched away mid-reply, in which case the active one is wrong.
+			await saveConversationById(convId);
 			pushEvent('CHAT', `saved · ${thoughtTokens} frames`);
 		} catch (err) {
 			// A failed or aborted reply must not keep speaking the part that arrived
@@ -899,10 +952,17 @@
 						};
 			});
 
-			await saveCurrentConversation();
+			await saveConversationById(convId);
 		} finally {
 			clearChatTimeout();
+			// A late snapshot flush must never overwrite the catch path's
+			// bubbleText (error note) after it has been rendered and saved.
+			if (snapshotTimer) {
+				clearTimeout(snapshotTimer);
+				snapshotTimer = null;
+			}
 			chatController = null;
+			if (streamingConvId === convId) streamingConvId = null;
 			isThinking = false;
 			isStreaming = false;
 		}
@@ -983,6 +1043,9 @@
 	if (browser) {
 		loadTtsToggle();
 		loadConversations();
+		void import('#lib/glob/NeuralGlobe.svelte').then((m) => {
+			GlobeCanvas = m.default;
+		});
 	}
 </script>
 
@@ -993,11 +1056,13 @@
 
 {#if browser}
 	<!-- Full-bleed neuron globe: continuous 3D rotation, state-driven animation -->
-	<NeuralGlobe
-		mode={globeState}
-		audioElement={currentAudio ?? undefined}
-		onTelemetry={(t) => (globeTelemetry = t)}
-	/>
+	{#if GlobeCanvas}
+		<GlobeCanvas
+			mode={globeState}
+			audioElement={currentAudio ?? undefined}
+			onTelemetry={(t) => (globeTelemetry = t)}
+		/>
+	{/if}
 
 	<!-- Soft radial focus scrim so text reads without ever drawing a box -->
 	<div class="focus-scrim" aria-hidden="true"></div>
@@ -1085,8 +1150,7 @@
        bracket ends, HUD label + white speaker glyph. Waves when live, cross
        when muted: state survives in shape + word, never colour. -->
 	<button
-		class="tts-toggle"
-		class:muted={!ttsEnabled}
+		class={{ 'tts-toggle': true, muted: !ttsEnabled }}
 		onclick={toggleTts}
 		title={ttsEnabled ? 'Mute voice output' : 'Enable voice output'}
 		aria-label={ttsEnabled ? 'Mute voice output' : 'Enable voice output'}
