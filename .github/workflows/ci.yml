@@ -136,6 +136,60 @@ jobs:
       - name: Audit (fail on high/critical)
         run: npm audit --audit-level=high
 
+  package-smoke:
+    # Regression gate for the packaged-app failure class: the adapter-node
+    # bundle must run standalone with NO node_modules ancestor. Launching
+    # from frontend/dist masks missing bundled deps (Node walks up into
+    # frontend/node_modules — the ERR_MODULE_NOT_FOUND 'three' 500 that
+    # only appeared in /Applications). Copy build/ alone to an isolated
+    # dir and prove `/` SSRs there.
+    name: package · isolated server smoke
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Isolated launch (no node_modules ancestors)
+        run: |
+          set -eu
+          ISOLATED="$(mktemp -d)"
+          cp -R build "$ISOLATED/server"
+          mkdir -p "$ISOLATED/home"
+          cd "$ISOLATED/home"
+          env -i HOME="$ISOLATED/home" PATH="$PATH" NODE_ENV=production HOST=127.0.0.1 PORT=54199 \
+            node "$ISOLATED/server/index.js" > server.log 2>&1 &
+          SRV=$!
+          trap 'kill $SRV 2>/dev/null || true' EXIT
+          ok=""
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:54199/ -o home.html 2>/dev/null; then ok=1; break; fi
+            sleep 0.5
+          done
+          if [ -z "$ok" ]; then echo "server never answered 200:"; cat server.log; exit 1; fi
+          grep -q "<title>Globe Interface</title>" home.html
+          curl -fsS http://127.0.0.1:54199/api/settings > /dev/null
+          curl -fsS http://127.0.0.1:54199/api/files > /dev/null
+          grep -q "Listening on" server.log
+          echo "isolated server smoke ok"
+
   secrets:
     name: secrets · gitleaks scan
     # Secret scan runs on every push/PR like the guard job — cheap and

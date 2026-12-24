@@ -28,8 +28,7 @@
 <nav class="rail" aria-label="Conversation tools">
 	<div class="buttons">
 		<button
-			class="rail-btn"
-			class:active
+			class={{ 'rail-btn': true, active }}
 			onclick={onToggleConversations}
 			title="Conversations (⌘1)"
 			aria-label="Conversations"
@@ -62,8 +61,7 @@
 		</button>
 
 		<button
-			class="rail-btn"
-			class:active={filesActive}
+			class={{ 'rail-btn': true, active: filesActive }}
 			onclick={onToggleFiles}
 			title="Desktop files"
 			aria-label="Desktop files"

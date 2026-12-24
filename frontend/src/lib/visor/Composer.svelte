@@ -25,7 +25,7 @@
 		isElectronUserAgent,
 		resolveInitialVoiceEngine,
 		shouldFailoverToLocal
-	} from '$lib/voiceEngine';
+	} from '#lib/voiceEngine';
 
 	let {
 		disabled = false,
@@ -350,7 +350,7 @@
 			typeof MediaRecorder !== 'undefined';
 		// Electron's embedded Chromium exposes SpeechRecognition but cannot
 		// reach Google's speech backend (no embedded API key), so there the
-		// local engine is primary — see $lib/voiceEngine. Real Chrome keeps
+		// local engine is primary — see #lib/voiceEngine. Real Chrome keeps
 		// Web Speech, with the `network` failover above as its safety net.
 		const choice = resolveInitialVoiceEngine({
 			userAgent: navigator.userAgent,
@@ -476,7 +476,7 @@
 	);
 </script>
 
-<div class="composer" class:focused>
+<div class={{ composer: true, focused }}>
 	<div class="suggestions">
 		{#each suggestions as suggestion (suggestion.label)}
 			<button class="chip" onclick={() => applySuggestion(suggestion.label)} {disabled}>
@@ -521,10 +521,12 @@
 		<span class="bracket left" aria-hidden="true"></span>
 
 		<button
-			class="mic"
-			class:recording={isListening}
-			class:unavailable={voiceMode === 'none'}
-			class:pending={voiceMode === 'checking' || isTranscribing}
+			class={{
+				mic: true,
+				recording: isListening,
+				unavailable: voiceMode === 'none',
+				pending: voiceMode === 'checking' || isTranscribing
+			}}
 			onclick={toggleVoice}
 			title={micTitle}
 			aria-label={micTitle}

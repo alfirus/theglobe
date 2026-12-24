@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
-import { assertApiRequest, readSettings, resolveTtsTimeoutMs } from '$lib/config';
-import { checkRateLimit } from '$lib/rateLimit';
+import { assertApiRequest, readSettings, resolveTtsTimeoutMs } from '#lib/config';
+import { checkRateLimit } from '#lib/rateLimit';
 import {
 	MAX_TTS_TEXT,
 	chunkText,
@@ -8,7 +8,7 @@ import {
 	preflightTts,
 	synthesizeChunk,
 	ttsErrorResponse
-} from '$lib/server/tts';
+} from '#lib/server/tts';
 
 /**
  * POST /api/tts — synthesise a whole reply with the configured TTS engine and
@@ -16,7 +16,7 @@ import {
  *
  * The engine table, the security contract (text never reaches a shell, never
  * enters `argv` for stdin-capable engines) and every engine's failure message
- * live in `$lib/server/tts`; this file is only the HTTP shape:
+ * live in `#lib/server/tts`; this file is only the HTTP shape:
  * validate → preflight → chunk → synthesise sequentially → concatenate.
  *
  * P1-4 note: every chunk goes through the shared concurrency slot, so a

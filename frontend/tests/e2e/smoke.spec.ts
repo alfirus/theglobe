@@ -42,16 +42,25 @@ test.beforeAll(async () => {
 			const url = req.url ?? '';
 
 			if (url.endsWith('/chat/completions')) {
-				upstream.push({
-					url,
-					body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
-				});
+				const parsedBody = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<
+					string,
+					unknown
+				>;
+				upstream.push({ url, body: parsedBody });
 				res.writeHead(200, {
 					'Content-Type': 'text/event-stream',
 					'Cache-Control': 'no-cache'
 				});
+				// The XSS test drives a hostile payload through the real
+				// markdown+sanitize pipeline by prompt sentinel.
+				const messages = (parsedBody.messages ?? []) as Array<{ content?: unknown }>;
+				const lastContent = messages[messages.length - 1]?.content;
+				const replyFrames =
+					lastContent === 'XSS_PROBE_PROMPT'
+						? ['<img src=x onerror="window.__globeXss=1">', ' safe']
+						: REPLY_FRAMES;
 				const frames = [
-					...REPLY_FRAMES.map(
+					...replyFrames.map(
 						(content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`
 					),
 					'data: [DONE]\n\n'
@@ -153,4 +162,49 @@ test('@smoke app loads, globe canvas renders, message streams back', async ({ pa
 
 	// QA calibration only: capture the post-reply screen when asked.
 	if (process.env.SMOKE_SHOT) await page.screenshot({ path: process.env.SMOKE_SHOT });
+});
+
+test('@smoke conversation survives a reload (IndexedDB persistence)', async ({ page }) => {
+	await page.addInitScript((key) => localStorage.setItem(key, '0'), TTS_TOGGLE_KEY);
+	await page.goto('/');
+
+	const composer = page.getByRole('textbox', { name: 'Message the Globe' });
+	// Software-GL runners can be slow to mount (composer gates on the active
+	// conversation id, which arrives after settings + IndexedDB load).
+	await expect(composer).toBeVisible({ timeout: 60_000 });
+	await composer.fill('Persistence check 7');
+	await composer.press('Enter');
+	await expect(page.locator('article.turn.assistant').first()).toContainText(FULL_REPLY);
+
+	// Same-origin reload: the turn pair must come back from IndexedDB, not
+	// from memory. (The packaged-app version of this failure — a new random
+	// port per launch minting a new origin — is pinned by the stable-port
+	// unit tests; this guards the storage/read-back path itself.)
+	await page.reload();
+	await expect(page.locator('article.turn.user').first()).toContainText('Persistence check 7');
+	await expect(page.locator('article.turn.assistant').first()).toContainText(FULL_REPLY);
+});
+
+test('@smoke hostile reply markup renders inert (sanitizer)', async ({ page }) => {
+	await page.addInitScript((key) => localStorage.setItem(key, '0'), TTS_TOGGLE_KEY);
+	await page.goto('/');
+
+	const composer = page.getByRole('textbox', { name: 'Message the Globe' });
+	await expect(composer).toBeVisible({ timeout: 60_000 });
+	await composer.fill('XSS_PROBE_PROMPT');
+	await composer.press('Enter');
+
+	const assistantTurn = page.locator('article.turn.assistant').first();
+	await expect(assistantTurn).toContainText('safe');
+
+	// The onerror handler must be stripped (or the tag gone) and never fired.
+	const handler = await page.evaluate(() => {
+		const img = document.querySelector('article.turn.assistant img');
+		return {
+			flag: (window as unknown as { __globeXss?: number }).__globeXss ?? null,
+			onerror: img?.getAttribute('onerror') ?? null
+		};
+	});
+	expect(handler.flag).toBeNull();
+	expect(handler.onerror).toBeNull();
 });

@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
-import { assertApiRequest, readSettings, resolveTtsTimeoutMs } from '$lib/config';
-import { checkRateLimit } from '$lib/rateLimit';
+import { assertApiRequest, readSettings, resolveTtsTimeoutMs } from '#lib/config';
+import { checkRateLimit } from '#lib/rateLimit';
 import {
 	MAX_TTS_STREAM_TEXT,
 	TTS_STREAM_CHUNK_TEXT,
@@ -9,7 +9,7 @@ import {
 	preflightTts,
 	synthesizeChunk,
 	ttsErrorMessage
-} from '$lib/server/tts';
+} from '#lib/server/tts';
 
 /**
  * POST /api/tts/stream — synthesise one sentence at a time, framed exactly like
@@ -30,7 +30,7 @@ import {
  * outright, and the server still owns concurrency.
  *
  * Concurrency: each sub-chunk takes a slot from the shared `TTS_MAX_CONCURRENT`
- * (default 2) pool in `$lib/server/tts`, so a burst of sentence requests queues
+ * (default 2) pool in `#lib/server/tts`, so a burst of sentence requests queues
  * instead of spawning a process each — the client keeps at most two in flight
  * for the same reason.
  *

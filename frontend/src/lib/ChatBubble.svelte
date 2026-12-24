@@ -1,6 +1,6 @@
 <script module lang="ts">
 	import DOMPurify from 'dompurify';
-	import { logEvent } from '$lib/log';
+	import { logEvent } from '#lib/log';
 
 	/**
 	 * DOMPurify whitelists `data:` URIs for a few tags (`img`, `audio`, `video`, …)
@@ -30,7 +30,6 @@
 
 <script lang="ts">
 	import { marked } from 'marked';
-	import { createEventDispatcher } from 'svelte';
 
 	/**
 	 * The classified failure riding on a turn (P1-2). Mirrors the fields of
@@ -56,15 +55,18 @@
 		error?: MessageError;
 	};
 
-	let { message }: { message: Message } = $props();
-	let bubbleRef: HTMLDivElement;
-
-	// Retry dispatches a custom event so the parent can walk back to this message's user prompt
-	const retryDispatch = createEventDispatcher<{ retry: { messageId: string } }>();
+	let {
+		message,
+		onretry = () => {}
+	}: {
+		message: Message;
+		/** Retry callback (runes prop, was `on:retry`): the parent walks back to this message's user prompt. */
+		onretry?: (messageId: string) => void;
+	} = $props();
 
 	function handleRetry() {
 		if (message.id) {
-			retryDispatch('retry', { messageId: message.id });
+			onretry(message.id);
 		}
 	}
 
@@ -174,6 +176,7 @@
 			<span class="dot"></span>
 		</div>
 	{:else if message.role === 'assistant'}
+		<!-- eslint-disable-next-line svelte/no-at-html-tags -- renderMarkdown output is DOMPurify-sanitized above -->
 		<div class="text markdown-content">{@html renderMarkdown(message.text)}</div>
 		{#if message.error}
 			<!-- Classified failure: its own title + detail, and a Retry only when

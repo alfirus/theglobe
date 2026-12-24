@@ -5,9 +5,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { assertApiRequest } from '$lib/config';
-import { errorFields, logEvent } from '$lib/log';
-import { checkRateLimit } from '$lib/rateLimit';
+import { assertApiRequest } from '#lib/config';
+import { errorFields, logEvent } from '#lib/log';
+import { checkRateLimit } from '#lib/rateLimit';
 
 /**
  * GET  /api/stt — capability probe: is a server-side speech engine usable?

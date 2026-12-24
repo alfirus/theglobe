@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { loadEffectiveSettings } from '$lib/settingsSync';
-	import { pushEvent } from '$lib/events';
+	import { loadEffectiveSettings } from '#lib/settingsSync';
+	import { pushEvent } from '#lib/events';
 
 	export type Provider =
 		'hermes' | 'lmstudio' | 'opencode' | 'openrouter' | 'deepseek' | 'openclaw' | 'mimo';
@@ -391,7 +391,7 @@
 
 	/**
 	 * Structural view of a settings object: what `readStoredSettings()` returns
-	 * and what `$lib/settingsSync` merges in from the server have to feed the
+	 * and what `#lib/settingsSync` merges in from the server have to feed the
 	 * same applier.
 	 */
 	interface SettingsView {

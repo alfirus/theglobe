@@ -11,8 +11,9 @@ import {
 	resolveConfig,
 	type Agent,
 	type Provider
-} from '$lib/config';
-import { errorFields, logEvent } from '$lib/log';
+} from '#lib/config';
+import { errorFields, logEvent } from '#lib/log';
+import { checkRateLimit } from '#lib/rateLimit';
 
 const PROBE_TIMEOUT_MS = 5000;
 /** A per-uplink budget must still bound a probe: at most ~30 s per URL. */
@@ -36,6 +37,10 @@ const MAX_PROBE_MS = 30_000;
 export const POST: RequestHandler = async ({ request }) => {
 	const denied = assertApiRequest(request);
 	if (denied) return denied;
+
+	// Each accepted POST probes the upstream — throttle before any fetch.
+	const limited = checkRateLimit('health');
+	if (limited) return limited;
 
 	let body: Record<string, unknown>;
 	try {

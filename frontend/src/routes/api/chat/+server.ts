@@ -12,9 +12,9 @@ import {
 	resolveConfig,
 	type Agent,
 	type Provider
-} from '$lib/config';
-import { errorFields, logEvent } from '$lib/log';
-import { checkRateLimit } from '$lib/rateLimit';
+} from '#lib/config';
+import { errorFields, logEvent } from '#lib/log';
+import { checkRateLimit } from '#lib/rateLimit';
 
 /** Request-shape caps (contract: POST /api/chat — see card t_afd2c465). */
 const MAX_MESSAGE = 32_000;
@@ -32,9 +32,12 @@ const MAX_HISTORY_RAW_ENTRIES = 400;
 
 /**
  * Deadline for the provider's *response headers* only (P1-2: "no request
- * timeouts on the chat provider fetch"). Cleared the moment headers arrive, so
- * a long streaming reply is never cut off by it — D8's silent 200-with-no-body
- * now surfaces as `provider_timeout` instead of hanging the client for 120s.
+ * timeouts on the chat provider fetch") — D8's silent 200-with-no-body
+ * surfaces as `provider_timeout` instead of hanging the client for 120s.
+ * Once streaming, `timeoutMs` becomes an *idle* budget reset by every
+ * upstream chunk (matching the client's per-chunk watchdog): a long
+ * slow-drip reply that keeps producing tokens is never cut off merely for
+ * being long, while a provider that goes silent is still bounded.
  */
 const CONNECT_TIMEOUT_MS = 15_000;
 
@@ -45,14 +48,6 @@ class ProviderHttpError extends Error {
 		super(`Provider error: ${status}`);
 		this.name = 'ProviderHttpError';
 		this.status = status;
-	}
-}
-
-/** Provider sent no headers within `CONNECT_TIMEOUT_MS`. */
-class ProviderTimeoutError extends Error {
-	constructor() {
-		super(`Provider did not respond within ${CONNECT_TIMEOUT_MS}ms`);
-		this.name = 'ProviderTimeoutError';
 	}
 }
 
@@ -76,35 +71,60 @@ async function callProvider(
 	// Key material is never logged — only the endpoint, model and budget.
 	console.log(`Calling provider at ${url} with model ${model} (timeout ${timeoutMs}ms)`);
 
+	// Idle timer, reset on every upstream chunk (and armed with the connect
+	// budget until headers arrive). Firing aborts the fetch/read; the flags
+	// distinguish that from a genuine transport error.
+	const controller = new AbortController();
+	let idleTimer: ReturnType<typeof setTimeout> | null = null;
+	let idleTimedOut = false;
+	const armIdle = (ms: number): void => {
+		if (idleTimer) clearTimeout(idleTimer);
+		idleTimer = setTimeout(() => {
+			idleTimedOut = true;
+			controller.abort();
+		}, ms);
+	};
+	const clearIdle = (): void => {
+		if (idleTimer) clearTimeout(idleTimer);
+		idleTimer = null;
+	};
+	const timeoutError = (): Error => {
+		const timeout = new Error(`Provider timed out after ${timeoutMs}ms`);
+		(timeout as NodeJS.ErrnoException).code = 'UPSTREAM_TIMEOUT';
+		return timeout;
+	};
+
 	let response: Response;
 	try {
+		armIdle(CONNECT_TIMEOUT_MS);
 		response = await fetch(url, {
 			method: 'POST',
 			headers,
 			body: JSON.stringify({ model, messages, stream: true }),
-			// Per-uplink budget: the whole stream (headers + every chunk) must
-			// finish inside it. Expired → 504, not a silent hang.
-			signal: AbortSignal.timeout(timeoutMs)
+			signal: controller.signal
 		});
 	} catch (err) {
-		if (err instanceof DOMException && err.name === 'TimeoutError') {
+		clearIdle();
+		if (idleTimedOut || (err instanceof DOMException && err.name === 'TimeoutError')) {
 			console.error(`Provider timeout (${url}) after ${timeoutMs}ms`);
-			const timeout = new Error(`Provider timed out after ${timeoutMs}ms`);
-			(timeout as NodeJS.ErrnoException).code = 'UPSTREAM_TIMEOUT';
-			throw timeout;
+			throw timeoutError();
 		}
 		throw err;
 	}
 
 	if (!response.ok) {
+		clearIdle();
 		const status = response.status;
 		logEvent('chat', 'provider_http_error', { url, model, upstream: status }, 'error');
 		throw new ProviderHttpError(status);
 	}
 	if (!response.body) {
+		clearIdle();
 		logEvent('chat', 'provider_no_body', { url, model, upstream: response.status }, 'error');
 		throw new Error(`Provider returned HTTP ${response.status} with no body`);
 	}
+	// Headers in — from here the budget is idle time between chunks.
+	armIdle(timeoutMs);
 
 	// Relay the upstream SSE stream unchanged: `data: {"content":…}` / `data: [DONE]`.
 	const reader = response.body.getReader();
@@ -118,6 +138,7 @@ async function callProvider(
 			try {
 				for (;;) {
 					const { done, value } = await reader.read();
+					armIdle(timeoutMs); // every chunk proves the provider is still alive
 					if (done) break;
 
 					buffer += decoder.decode(value, { stream: true });
@@ -172,7 +193,13 @@ async function callProvider(
 					logEvent('chat', 'upstream_stream_empty', { malformedFrames }, 'warn');
 				}
 			} catch (err) {
-				logEvent('chat', 'stream_read_failed', { forwarded, ...errorFields(err) }, 'error');
+				clearIdle();
+				logEvent(
+					'chat',
+					idleTimedOut ? 'upstream_idle_timeout' : 'stream_read_failed',
+					{ forwarded, ...errorFields(err) },
+					'error'
+				);
 				// The upstream died mid-reply. Closing the stream cleanly would let the
 				// client pass truncated text off as a finished answer, so tag the end of
 				// the stream; the client turns this into the `stream` class with Retry
@@ -183,6 +210,7 @@ async function callProvider(
 					logEvent('chat', 'stream_notify_skipped', errorFields(notifyErr), 'debug');
 				}
 			} finally {
+				clearIdle();
 				try {
 					controller.close();
 				} catch (closeErr) {

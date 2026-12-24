@@ -8,7 +8,7 @@ import { defineConfig } from 'vitest/config';
  * needed to exercise the `routes/api/*` handlers or `db.ts`, and keeping the
  * two configs apart means `npm run test` never has to boot SvelteKit.
  *
- * `isolate: true` (the default, spelled out because `$lib/config` depends on
+ * `isolate: true` (the default, spelled out because `#lib/config` depends on
  * it) gives every test file a fresh module registry, so `config.ts` re-captures
  * `process.cwd()` — and therefore its `.globe-settings.json` path — from the
  * temp directory that `tests/setup.ts` chdirs into.
@@ -16,7 +16,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
 	resolve: {
 		alias: {
-			$lib: fileURLToPath(new URL('./src/lib', import.meta.url))
+			'#lib': fileURLToPath(new URL('./src/lib', import.meta.url))
 		}
 	},
 	test: {

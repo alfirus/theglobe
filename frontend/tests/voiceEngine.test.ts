@@ -3,7 +3,7 @@ import {
 	isElectronUserAgent,
 	resolveInitialVoiceEngine,
 	shouldFailoverToLocal
-} from '$lib/voiceEngine';
+} from '#lib/voiceEngine';
 
 const ELECTRON_UA =
 	'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) TheGlobe/0.0.1 Chrome/138.0.0.0 Electron/45.8.2 Safari/537.36';

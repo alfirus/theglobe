@@ -12,10 +12,15 @@
 		"skipLibCheck": true,
 		"sourceMap": true,
 		"strict": true,
-		"moduleResolution": "bundler"
+		"moduleResolution": "bundler",
+		// TypeScript side of the #lib subpath mapping (package.json "imports"
+		// carries the runtime side; TS does not resolve extensionless
+		// subpath-import targets reliably under svelte-check).
+		"paths": {
+			"#lib/*": ["./src/lib/*"]
+		}
 	}
-	// Path aliases are handled by https://svelte.dev/docs/kit/configuration#alias
-	// except $lib which is handled by https://svelte.dev/docs/kit/configuration#files
+	// $app paths come from the generated $app/tsconfig; #lib is declared above.
 	//
 	// To make changes to top-level options such as include and exclude, we recommend extending
 	// the generated config; see https://svelte.dev/docs/kit/configuration#typescript

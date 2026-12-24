@@ -10,7 +10,7 @@
 </script>
 
 <script lang="ts">
-	import { pushEvent } from '$lib/events';
+	import { pushEvent } from '#lib/events';
 
 	/**
 	 * Right telemetry rail. Every number here is measured, not decorative:
@@ -113,7 +113,7 @@
 		{#each rows as row (row.key)}
 			<div class="row">
 				<span class="key">{row.key}</span>
-				<span class="value" class:hi={row.key === 'LATENCY' && latencyMs !== null}>
+				<span class={{ value: true, hi: row.key === 'LATENCY' && latencyMs !== null }}>
 					{row.value}
 				</span>
 			</div>
