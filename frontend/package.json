@@ -54,6 +54,9 @@
 		"marked": "^18.4.4",
 		"three": "^0.188.0"
 	},
+	"overrides": {
+		"tar": "^8.2.0"
+	},
 	"build": {
 		"appId": "com.alfirus.theglobe",
 		"productName": "The Globe",

@@ -26,7 +26,7 @@ export default [
 				svelteConfig: {
 					preprocess: vitePreprocess(),
 					compilerOptions: {
-						runes: ({ filename }) =>
+						runes: (/** @type {{ filename: string }} */ { filename }) =>
 							filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 					}
 				}

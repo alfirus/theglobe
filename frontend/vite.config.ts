@@ -23,7 +23,11 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			adapter: adapter()
+			adapter: adapter(),
+			// Kit 3 removed the built-in $lib module; re-add it as an explicit
+			// alias so existing $lib imports keep resolving (Vite alias +
+			// generated $app/tsconfig paths both come from this).
+			alias: { $lib: 'src/lib' }
 		})
 	],
 

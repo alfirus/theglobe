@@ -30,7 +30,8 @@ export default defineConfig({
 		restoreMocks: true,
 		unstubGlobals: true,
 		testTimeout: 15_000,
-		reporter: process.env.CI ? ['default', 'junit'] : 'default',
+		// Vitest 5 renamed `reporter` -> `reporters`.
+		reporters: process.env.CI ? ['default', 'junit'] : 'default',
 		outputFile: { junit: './test-results/vitest-junit.xml' }
 	}
 });
