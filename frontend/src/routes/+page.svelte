@@ -526,7 +526,7 @@
 	 * longer stalls for tens of seconds at the end. `speak()` below stays as the
 	 * whole-reply fallback for when the streaming route itself is unusable.
 	 *
-	 * The two timings pushed to the GLOB LOG rail are the numbers to quote:
+	 * The two timings pushed to the GLOBE LOG rail are the numbers to quote:
 	 * `first audio frame` = first chunk reached the browser, `first chunk
 	 * audible` = it actually started playing (the BLUEPRINT <2 s target).
 	 */
