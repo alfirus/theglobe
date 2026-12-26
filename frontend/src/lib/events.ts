@@ -1,5 +1,5 @@
 /**
- * Client-side Globe event bus — feeds the GLOB LOG rail (OpsLog).
+ * Client-side Globe event bus — feeds the GLOBE LOG rail (OpsLog).
  *
  * Every entry is a real app event pushed at the site where it happens (chat
  * lifecycle in `+page.svelte`, health probes in `TelemetryRail` / `Settings`,

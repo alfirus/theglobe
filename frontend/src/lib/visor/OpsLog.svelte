@@ -2,7 +2,7 @@
 	import { pushEvent, recentEvents, subscribe, fmtTime, type GlobTag } from '#lib/events';
 
 	/**
-	 * Right-top GLOB LOG rail: a live feed of real app events — provider
+	 * Right-top GLOBE LOG rail: a live feed of real app events — provider
 	 * handshakes, request dispatch, stream progress, TTS, health probes,
 	 * errors. Subscribes to the event bus; renders newest first; auto-scrolls
 	 * only while pinned to the top (a manual scroll pauses follow, clicking
@@ -52,7 +52,7 @@
 		onclick={() => (pinned = true)}
 		title={pinned ? 'Following live' : 'Resume live follow'}
 	>
-		<span class="live"><span class={{ pulse: true, paused: !pinned }}></span>GLOB LOG</span>
+		<span class="live"><span class={{ pulse: true, paused: !pinned }}></span>GLOBE LOG</span>
 		<span class="count">{events.length}</span>
 	</button>
 
